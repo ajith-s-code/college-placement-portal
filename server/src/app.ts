@@ -10,7 +10,6 @@ import { createAttachSession } from './middleware/auth.js';
 import { requireCsrf } from './middleware/csrf.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRateLimiters, type RateLimitConfig } from './middleware/rateLimit.js';
-import { createAccessRouter } from './routes/access.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createCoordinatorRouter } from './routes/coordinator.js';
 import { createFilesRouter } from './routes/files.js';
@@ -125,7 +124,6 @@ export function createApp(options: CreateAppOptions): Express {
       rateLimiters,
     }),
   );
-  app.use('/api/access', createAccessRouter());
   app.use(
     '/api/super-admin',
     createSuperAdminRouter({
