@@ -1,4 +1,14 @@
-import { Bell, BookOpen, Compass, LogOut, User } from 'lucide-react';
+import {
+  Bell,
+  BookOpen,
+  Briefcase,
+  Building2,
+  ClipboardCheck,
+  Compass,
+  LogOut,
+  User,
+  Users,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth, type UserRole } from '../auth/AuthContext';
@@ -17,6 +27,14 @@ const STUDENT_NAV: NavItem[] = [
   { to: '/profile', label: 'Profile', icon: User },
 ];
 
+const OFFICER_NAV: NavItem[] = [
+  { to: '/officer', label: 'Drives', icon: Briefcase, end: true },
+  { to: '/officer/companies', label: 'Companies', icon: Building2 },
+  { to: '/officer/students', label: 'Students', icon: Users },
+  { to: '/officer/results', label: 'Results', icon: ClipboardCheck },
+  { to: '/officer/prep', label: 'Prep', icon: BookOpen },
+];
+
 const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
   admin: 'Placement Officer',
@@ -33,7 +51,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigate('/login', { replace: true });
   };
 
-  const navItems = user?.role === 'student' ? STUDENT_NAV : [];
+  const navItems =
+    user?.role === 'student' ? STUDENT_NAV : user?.role === 'admin' ? OFFICER_NAV : [];
+  const navAriaLabel = user?.role === 'admin' ? 'Officer navigation' : 'Student navigation';
+  const gridColsClass = navItems.length === 5 ? 'grid-cols-5' : 'grid-cols-4';
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">
@@ -103,7 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="main-content"
         className={`mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 ${
-          user?.role === 'student' ? 'pb-24 md:pb-10' : 'pb-10'
+          navItems.length > 0 ? 'pb-24 md:pb-10' : 'pb-10'
         }`}
       >
         {children}
@@ -111,17 +132,17 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {navItems.length > 0 && (
         <nav
-          aria-label="Student navigation"
+          aria-label={navAriaLabel}
           className="fixed right-0 bottom-0 left-0 z-30 border-t-2 border-ink bg-paper md:hidden"
         >
-          <ul className="grid grid-cols-4">
+          <ul className={`grid ${gridColsClass}`}>
             {navItems.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
                   end={item.end}
                   className={({ isActive }) =>
-                    `flex min-h-[58px] flex-col items-center justify-center gap-1 border-t-4 px-2 py-1.5 text-xs font-semibold ${
+                    `flex min-h-[58px] flex-col items-center justify-center gap-1 border-t-4 px-1 py-1.5 text-[11px] font-semibold ${
                       isActive
                         ? 'border-board bg-surface-alt text-board'
                         : 'border-transparent text-slate-muted hover:text-ink'

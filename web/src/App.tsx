@@ -6,6 +6,12 @@ import { ActivateAccountPage } from './pages/ActivateAccountPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
+import { OfficerCompaniesPage } from './pages/OfficerCompaniesPage';
+import { OfficerDriveDetailPage } from './pages/OfficerDriveDetailPage';
+import { OfficerDrivesPage } from './pages/OfficerDrivesPage';
+import { OfficerPrepPage } from './pages/OfficerPrepPage';
+import { OfficerResultsPage } from './pages/OfficerResultsPage';
+import { OfficerStudentsPage } from './pages/OfficerStudentsPage';
 import { Phase6PlaceholderPage } from './pages/Phase6PlaceholderPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { StudentDriveDetailPage } from './pages/StudentDriveDetailPage';
@@ -116,15 +122,52 @@ function AppRoutes() {
         }
       />
 
-      {/* Other role workspaces (Phase 6) */}
+      {/* Placement Officer workspace */}
       <Route
         path="/officer"
         element={
           <ProtectedRoute allowedRoles={['admin']}>
-            <Phase6PlaceholderPage
-              title="Placement Officer Desk"
-              description="Companies, drives, student CSV imports, results upload desk, and prep manager will be added in Phase 6."
-            />
+            <OfficerDrivesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/drives/:driveId"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerDriveDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/companies"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerCompaniesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/students"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/results"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerResultsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/prep"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerPrepPage />
           </ProtectedRoute>
         }
       />

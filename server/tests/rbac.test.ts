@@ -256,6 +256,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /super-admin/audit-logs', method: 'get', path: '/api/super-admin/audit-logs', allowed: ['super_admin'] },
 
       // Officer
+      { label: 'GET /officer/departments', method: 'get', path: '/api/officer/departments', allowed: ['admin'] },
       { label: 'GET /officer/companies', method: 'get', path: '/api/officer/companies', allowed: ['admin'] },
       { label: 'POST /officer/companies', method: 'post', path: '/api/officer/companies', allowed: ['admin'], body: {} },
       { label: 'PATCH /officer/companies/:id', method: 'patch', path: `/api/officer/companies/${fx.compId}`, allowed: ['admin'], body: {} },

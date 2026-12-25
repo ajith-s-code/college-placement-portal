@@ -159,6 +159,14 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     limits: { fileSize: deps.maxCsvBytes, files: 1 },
   });
 
+  // --- Departments (read-only list for drive eligibility selection) ---
+  router.get('/departments', async (_req, res) => {
+    const rowsRes = await deps.db.query<{ id: number; code: string; name: string }>(
+      'SELECT id, code, name FROM departments ORDER BY code ASC',
+    );
+    res.status(200).json({ items: rowsRes.rows });
+  });
+
   // --- Companies ---
   router.get('/companies', async (req, res) => {
     const pagination = parsePagination(req.query);
