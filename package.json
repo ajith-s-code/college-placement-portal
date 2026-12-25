@@ -16,7 +16,8 @@
     "build": "npm --workspace server run build && npm --workspace web run build",
     "typecheck": "npm --workspace server run typecheck && npm --workspace web run typecheck",
     "test": "npm --workspace server run test",
-    "test:server": "npm --workspace server run test"
+    "test:server": "npm --workspace server run test",
+    "test:web": "npm --workspace web run test"
   },
   "engines": {
     "node": ">=20.0.0"

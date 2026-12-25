@@ -1,0 +1,164 @@
+import type { ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, getHomePathForRole, useAuth, type UserRole } from './auth/AuthContext';
+import { LoadingBoard } from './components/FeedbackStates';
+import { ActivateAccountPage } from './pages/ActivateAccountPage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { LoginPage } from './pages/LoginPage';
+import { Phase6PlaceholderPage } from './pages/Phase6PlaceholderPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { StudentHomePage } from './pages/StudentHomePage';
+
+function ProtectedRoute({
+  allowedRoles,
+  allowPasswordChangePending = false,
+  children,
+}: {
+  allowedRoles?: UserRole[];
+  allowPasswordChangePending?: boolean;
+  children: ReactNode;
+}) {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 py-12">
+        <LoadingBoard label="Checking your session…" />
+      </div>
+    );
+  }
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  if (user.mustChangePassword && !allowPasswordChangePending) {
+    return <Navigate to="/change-password" replace />;
+  }
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to={getHomePathForRole(user.role)} replace />;
+  }
+  return <>{children}</>;
+}
+
+function AppRoutes() {
+  const { user, loading } = useAuth();
+
+  return (
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          !loading && user ? (
+            <Navigate
+              to={user.mustChangePassword ? '/change-password' : getHomePathForRole(user.role)}
+              replace
+            />
+          ) : (
+            <LoginPage />
+          )
+        }
+      />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/activate" element={<ActivateAccountPage />} />
+      <Route
+        path="/change-password"
+        element={
+          <ProtectedRoute allowPasswordChangePending>
+            <ChangePasswordPage />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Student workspace */}
+      <Route
+        path="/"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <StudentHomePage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/prep"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <Phase6PlaceholderPage
+              title="Preparation Hub"
+              description="Searchable aptitude, technical, and interview preparation resources will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/notifications"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <Phase6PlaceholderPage
+              title="Alerts"
+              description="Your in-app placement notifications feed will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <Phase6PlaceholderPage
+              title="Profile & Resume"
+              description="Read-only academic record display and PDF resume upload will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Other role workspaces (Phase 6) */}
+      <Route
+        path="/officer"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <Phase6PlaceholderPage
+              title="Placement Officer Desk"
+              description="Companies, drives, student CSV imports, results upload desk, and prep manager will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/coordinator"
+        element={
+          <ProtectedRoute allowedRoles={['coordinator']}>
+            <Phase6PlaceholderPage
+              title="Department Follow-up"
+              description="Your read-only department follow-up list, registrations, and results will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <Phase6PlaceholderPage
+              title="Super Admin Console"
+              description="Departments, officers, coordinators, and audit log management will be added in Phase 6."
+            />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}

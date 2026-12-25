@@ -1,0 +1,140 @@
+import { Bell, BookOpen, Compass, LogOut, User } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
+import { useAuth, type UserRole } from '../auth/AuthContext';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Compass;
+  end?: boolean;
+}
+
+const STUDENT_NAV: NavItem[] = [
+  { to: '/', label: 'Board', icon: Compass, end: true },
+  { to: '/prep', label: 'Prep', icon: BookOpen },
+  { to: '/notifications', label: 'Alerts', icon: Bell },
+  { to: '/profile', label: 'Profile', icon: User },
+];
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  super_admin: 'Super Admin',
+  admin: 'Placement Officer',
+  coordinator: 'Coordinator',
+  student: 'Student',
+};
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  const navItems = user?.role === 'student' ? STUDENT_NAV : [];
+
+  return (
+    <div className="flex min-h-screen flex-col bg-paper text-ink">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      <header className="sticky top-0 z-30 border-b-2 border-ink bg-board text-paper">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-6">
+            <div className="flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="font-board inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] bg-amber text-lg font-extrabold leading-none text-ink"
+              >
+                PB
+              </span>
+              <span className="font-board truncate text-xl font-bold tracking-[0.05em] uppercase sm:text-2xl">
+                Placement Board
+              </span>
+            </div>
+
+            {navItems.length > 0 && (
+              <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
+                {navItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) =>
+                      `inline-flex items-center gap-1.5 border-b-2 px-3 py-4 text-sm font-semibold transition-none ${
+                        isActive
+                          ? 'border-amber text-paper'
+                          : 'border-transparent text-paper/80 hover:text-paper'
+                      }`
+                    }
+                  >
+                    <item.icon className="h-4 w-4" aria-hidden="true" />
+                    {item.label}
+                  </NavLink>
+                ))}
+              </nav>
+            )}
+          </div>
+
+          {user && (
+            <div className="flex shrink-0 items-center gap-3">
+              <div className="hidden text-right sm:block">
+                <p className="text-sm font-semibold leading-tight text-paper">{user.name}</p>
+                <p className="text-xs leading-tight text-paper/80">{ROLE_LABELS[user.role]}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Sign out"
+                className="inline-flex min-h-[38px] items-center gap-1.5 border border-paper/40 px-2.5 py-1.5 text-sm font-semibold text-paper hover:bg-paper hover:text-board"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main
+        id="main-content"
+        className={`mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 ${
+          user?.role === 'student' ? 'pb-24 md:pb-10' : 'pb-10'
+        }`}
+      >
+        {children}
+      </main>
+
+      {navItems.length > 0 && (
+        <nav
+          aria-label="Student navigation"
+          className="fixed right-0 bottom-0 left-0 z-30 border-t-2 border-ink bg-paper md:hidden"
+        >
+          <ul className="grid grid-cols-4">
+            {navItems.map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    `flex min-h-[58px] flex-col items-center justify-center gap-1 border-t-4 px-2 py-1.5 text-xs font-bold uppercase tracking-[0.04em] ${
+                      isActive
+                        ? 'border-board bg-surface-alt text-board'
+                        : 'border-transparent text-slate-muted hover:text-ink'
+                    }`
+                  }
+                >
+                  <item.icon className="h-5 w-5" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+    </div>
+  );
+}
