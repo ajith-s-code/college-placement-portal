@@ -71,6 +71,11 @@ export const serverEnvSchema = z.object({
   MAX_PREP_FILE_BYTES: z.coerce.number().int().positive().default(15 * 1024 * 1024),
   MAX_CSV_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
   MAX_CSV_ROWS: z.coerce.number().int().positive().default(2000),
+
+  WORKER_ENABLED: booleanString.default(true),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+  WORKER_MAX_EMAIL_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  WORKER_LEASE_SECONDS: z.coerce.number().int().positive().default(120),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

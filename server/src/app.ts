@@ -14,7 +14,9 @@ import { createAuthRouter } from './routes/auth.js';
 import { createCoordinatorRouter } from './routes/coordinator.js';
 import { createFilesRouter } from './routes/files.js';
 import { createHealthRouter } from './routes/health.js';
+import { createNotificationsRouter } from './routes/notifications.js';
 import { createOfficerRouter } from './routes/officer.js';
+import { createPrepRouter } from './routes/prep.js';
 import { createStudentRouter } from './routes/student.js';
 import { createSuperAdminRouter } from './routes/superAdmin.js';
 import { LocalDiskStorage, type FileStorage } from './storage/index.js';
@@ -156,6 +158,15 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
   app.use('/api/files', createFilesRouter({ db, storage }));
+  app.use(
+    '/api/prep',
+    createPrepRouter({
+      db,
+      storage,
+      maxPrepFileBytes: env.MAX_PREP_FILE_BYTES,
+    }),
+  );
+  app.use('/api/notifications', createNotificationsRouter({ db }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

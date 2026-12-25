@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 006 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 007 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -53,12 +53,13 @@ describe('migrations', () => {
       '004_notifications_queue.sql',
       '005_stored_files.sql',
       '006_drive_details_and_rules.sql',
+      '007_notification_worker_lease.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(6);
+    expect(second.skipped).toHaveLength(7);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -112,7 +113,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(6);
+    expect(result.applied).toHaveLength(7);
   });
 
   it('rolls back cleanly if a migration fails midway', async () => {

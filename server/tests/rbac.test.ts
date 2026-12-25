@@ -147,6 +147,19 @@ async function buildFixture() {
   ]);
   await db.query('INSERT INTO drive_batches (drive_id, batch_year) VALUES ($1, 2026)', [itDriveId]);
 
+  const cseRoundId = (
+    await db.query<{ id: string }>(
+      "INSERT INTO drive_rounds (drive_id, round_no, name, is_final) VALUES ($1, 1, 'R1', TRUE) RETURNING id::text AS id",
+      [cseDriveId],
+    )
+  ).rows[0]!.id;
+  const prepId = (
+    await db.query<{ id: string }>(
+      "INSERT INTO prep_materials (title, category, content_url, uploaded_by) VALUES ('Guide', 'aptitude', 'https://prep.example/g', $1) RETURNING id::text AS id",
+      [offId],
+    )
+  ).rows[0]!.id;
+
   const login = async (email: string) => {
     const agent = request.agent(app);
     const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
@@ -192,6 +205,8 @@ async function buildFixture() {
     compId,
     cseDriveId,
     itDriveId,
+    cseRoundId,
+    prepId,
     cseResumeFileId,
     cseAttachmentId,
     cseAttachmentFileId,
@@ -277,6 +292,23 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       // Files
       { label: 'GET /files/:id (CSE student resume)', method: 'get', path: `/api/files/${fx.cseResumeFileId}`, allowed: ['admin', 'student'] },
       { label: 'GET /files/:id (CSE drive attachment)', method: 'get', path: `/api/files/${fx.cseAttachmentFileId}`, allowed: ['admin', 'coordinator', 'student'] },
+
+      // Phase 4: Results, Prep Materials, and Notifications
+      { label: 'POST /officer/drives/:d/rounds/:r/results/preview', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/rounds/${fx.cseRoundId}/results/preview`, allowed: ['admin'] },
+      { label: 'POST /officer/drives/:d/rounds/:r/results/confirm', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/rounds/${fx.cseRoundId}/results/confirm`, allowed: ['admin'] },
+      { label: 'PUT /officer/drives/:d/rounds/:r/results/:a', method: 'put', path: `/api/officer/drives/${fx.cseDriveId}/rounds/${fx.cseRoundId}/results/999999`, allowed: ['admin'], body: { outcome: 'cleared' } },
+      { label: 'DELETE /officer/drives/:d/rounds/:r/results/:a', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/rounds/${fx.cseRoundId}/results/999999`, allowed: ['admin'] },
+      { label: 'GET /prep', method: 'get', path: '/api/prep', allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+      { label: 'GET /prep/:id', method: 'get', path: `/api/prep/${fx.prepId}`, allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+      { label: 'POST /prep', method: 'post', path: '/api/prep', allowed: ['admin'], body: {} },
+      { label: 'POST /prep/upload', method: 'post', path: '/api/prep/upload', allowed: ['admin'] },
+      { label: 'PATCH /prep/:id', method: 'patch', path: `/api/prep/${fx.prepId}`, allowed: ['admin'], body: {} },
+      { label: 'DELETE /prep/:id', method: 'delete', path: `/api/prep/${fx.prepId}`, allowed: ['admin'] },
+      { label: 'GET /notifications', method: 'get', path: '/api/notifications', allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+      { label: 'GET /notifications/unread-count', method: 'get', path: '/api/notifications/unread-count', allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+      { label: 'POST /notifications/:id/read', method: 'post', path: '/api/notifications/999999/read', allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+      { label: 'POST /notifications/read-all', method: 'post', path: '/api/notifications/read-all', allowed: ['super_admin', 'admin', 'coordinator', 'student'] },
+
       // Destructive delete tested last so earlier file-download matrix checks still find the row
       { label: 'DELETE /officer/drives/:id/attachments/:attId', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/attachments/${fx.cseAttachmentId}`, allowed: ['admin'] },
     ];

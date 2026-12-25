@@ -9,6 +9,8 @@ import { validateStudentCsv } from '../imports/studentCsv.js';
 import type { Mailer } from '../mail/mailer.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { enqueueDrivePublishedNotifications } from '../notifications/enqueue.js';
+import { previewResultsCsv, recalculateApplicationsForDrive } from '../results/engine.js';
 import type { FileStorage } from '../storage/types.js';
 import { validateCsvFile, validateUploadedFile } from '../storage/validate.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
@@ -101,6 +103,12 @@ const changeDriveStatusSchema = z
 const replaceRoundsSchema = z
   .object({
     rounds: z.array(roundInputSchema).min(1).max(20),
+  })
+  .strict();
+
+const upsertSingleResultSchema = z
+  .object({
+    outcome: z.enum(['cleared', 'not_cleared', 'absent']),
   })
   .strict();
 
@@ -650,13 +658,18 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         input.status,
       ]);
 
+      let notifiedStudents = 0;
+      if (input.status === 'published') {
+        notifiedStudents = await enqueueDrivePublishedNotifications(client, driveId);
+      }
+
       await writeAuditLog(client, {
         actorId: req.auth!.user.id,
         action: 'drive.status_changed',
-        details: { driveId, from: current, to: input.status },
+        details: { driveId, from: current, to: input.status, notifiedStudents },
       });
 
-      return { id: driveId, status: input.status };
+      return { id: driveId, status: input.status, notifiedStudents };
     });
 
     res.status(200).json({ drive: updated });
@@ -673,6 +686,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         if (!driveCheck.rows[0]) {
           throw new AppError(404, 'Drive not found.');
         }
+
+        const prevFinalRes = await client.query<{ round_no: number }>(
+          'SELECT round_no FROM drive_rounds WHERE drive_id = $1 AND is_final = TRUE',
+          [driveId],
+        );
+        const prevFinalRoundNo = prevFinalRes.rows[0]?.round_no ?? null;
 
         // Clear is_final first so moving the final flag inside one transaction never collides.
         await client.query('UPDATE drive_rounds SET is_final = FALSE WHERE drive_id = $1', [
@@ -716,10 +735,24 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           );
         }
 
+        const newFinalRoundNo = input.rounds.find((r) => r.isFinal)?.roundNo ?? null;
+        let statusChanges: unknown[] = [];
+        if (prevFinalRoundNo !== newFinalRoundNo) {
+          statusChanges = await recalculateApplicationsForDrive(client, {
+            driveId,
+            reason: 'The final round designation for this drive was updated.',
+          });
+        }
+
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'drive.rounds_updated',
-          details: { driveId, roundCount: input.rounds.length },
+          details: {
+            driveId,
+            roundCount: input.rounds.length,
+            finalRoundChanged: prevFinalRoundNo !== newFinalRoundNo,
+            recalculatedCount: statusChanges.length,
+          },
         });
 
         const updatedRes = await client.query<{
@@ -866,6 +899,223 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
     res.status(200).json({ message: 'Attachment deleted.' });
   });
+
+  // --- Round Results: CSV preview/confirm, single correction, and deletion ---
+  router.post(
+    '/drives/:driveId/rounds/:roundId/results/preview',
+    csvUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+      const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+
+      const preview = await previewResultsCsv(deps.db, {
+        driveId,
+        roundId,
+        csvBuffer,
+        maxRows: deps.maxCsvRows,
+      });
+      res.status(200).json(preview);
+    },
+  );
+
+  router.post(
+    '/drives/:driveId/rounds/:roundId/results/confirm',
+    csvUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+      const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+
+      try {
+        const outcomeSummary = await deps.db.withTransaction(async (client) => {
+          const preview = await previewResultsCsv(client, {
+            driveId,
+            roundId,
+            csvBuffer,
+            maxRows: deps.maxCsvRows,
+          });
+          if (!preview.canConfirm) {
+            throw new AppError(
+              400,
+              'Result upload aborted because mismatches were found. No results were saved.',
+              {
+                code: 'results_validation_failed',
+                details: {
+                  mismatchCount: preview.mismatchCount,
+                  mismatches: preview.mismatches,
+                  missingActiveApplicants: preview.missingActiveApplicants,
+                },
+              },
+            );
+          }
+
+          const affectedAppIds: string[] = [];
+          for (const match of preview.matches) {
+            await client.query(
+              `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at)
+               VALUES ($1, $2, $3, $4::round_outcome, $5, now())
+               ON CONFLICT (round_id, application_id)
+               DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`,
+              [roundId, match.applicationId, driveId, match.outcome, req.auth!.user.id],
+            );
+            affectedAppIds.push(match.applicationId);
+          }
+
+          const changes = await recalculateApplicationsForDrive(client, {
+            driveId,
+            applicationIds: affectedAppIds,
+            reason: 'Round results were published.',
+          });
+
+          await writeAuditLog(client, {
+            actorId: req.auth!.user.id,
+            action: 'results.csv_uploaded',
+            details: {
+              driveId,
+              roundId,
+              savedCount: preview.matches.length,
+              statusChanges: changes.length,
+            },
+          });
+
+          return {
+            savedCount: preview.matches.length,
+            statusChanges: changes,
+            missingActiveApplicants: preview.missingActiveApplicants,
+          };
+        });
+
+        res.status(200).json(outcomeSummary);
+      } catch (err) {
+        if (getPgErrorCode(err) === 'P0001') {
+          throw new AppError(400, 'Cannot record results for a withdrawn application.');
+        }
+        throw err;
+      }
+    },
+  );
+
+  router.put(
+    '/drives/:driveId/rounds/:roundId/results/:applicationId',
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+      const applicationId = parseBigIntIdString(req.params.applicationId, 'application ID');
+      const input = upsertSingleResultSchema.parse(req.body);
+
+      try {
+        const result = await deps.db.withTransaction(async (client) => {
+          const roundCheck = await client.query(
+            'SELECT 1 FROM drive_rounds WHERE id = $1 AND drive_id = $2',
+            [roundId, driveId],
+          );
+          if (!roundCheck.rows[0]) {
+            throw new AppError(404, 'Round not found for this drive.');
+          }
+
+          const appRes = await client.query<{ status: string }>(
+            'SELECT status::text AS status FROM applications WHERE id = $1 AND drive_id = $2',
+            [applicationId, driveId],
+          );
+          const appRow = appRes.rows[0];
+          if (!appRow) {
+            throw new AppError(404, 'Application not found for this drive.');
+          }
+          if (appRow.status === 'withdrawn') {
+            throw new AppError(400, 'Cannot record results for a withdrawn application.');
+          }
+
+          await client.query(
+            `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at)
+             VALUES ($1, $2, $3, $4::round_outcome, $5, now())
+             ON CONFLICT (round_id, application_id)
+             DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`,
+            [roundId, applicationId, driveId, input.outcome, req.auth!.user.id],
+          );
+
+          const changes = await recalculateApplicationsForDrive(client, {
+            driveId,
+            applicationIds: [applicationId],
+            reason: 'A round result was corrected.',
+            notifyAllChanged: true,
+          });
+
+          await writeAuditLog(client, {
+            actorId: req.auth!.user.id,
+            action: 'results.updated',
+            details: { driveId, roundId, applicationId, outcome: input.outcome },
+          });
+
+          const latestStatus = await client.query<{ status: string }>(
+            'SELECT status::text AS status FROM applications WHERE id = $1',
+            [applicationId],
+          );
+          return {
+            applicationId,
+            roundId,
+            outcome: input.outcome,
+            status: latestStatus.rows[0]!.status,
+            statusChanged: changes.length > 0,
+          };
+        });
+
+        res.status(200).json({ result });
+      } catch (err) {
+        if (getPgErrorCode(err) === 'P0001') {
+          throw new AppError(400, 'Cannot record results for a withdrawn application.');
+        }
+        throw err;
+      }
+    },
+  );
+
+  router.delete(
+    '/drives/:driveId/rounds/:roundId/results/:applicationId',
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+      const applicationId = parseBigIntIdString(req.params.applicationId, 'application ID');
+
+      const result = await deps.db.withTransaction(async (client) => {
+        const deleted = await client.query(
+          `DELETE FROM round_results
+           WHERE round_id = $1 AND application_id = $2 AND drive_id = $3
+           RETURNING round_id`,
+          [roundId, applicationId, driveId],
+        );
+        if (!deleted.rows[0]) {
+          throw new AppError(404, 'Round result not found.');
+        }
+
+        const changes = await recalculateApplicationsForDrive(client, {
+          driveId,
+          applicationIds: [applicationId],
+          reason: 'A round result was removed.',
+          notifyAllChanged: true,
+        });
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'results.deleted',
+          details: { driveId, roundId, applicationId },
+        });
+
+        const latestStatus = await client.query<{ status: string }>(
+          'SELECT status::text AS status FROM applications WHERE id = $1',
+          [applicationId],
+        );
+        return {
+          applicationId,
+          roundId,
+          status: latestStatus.rows[0]!.status,
+          statusChanged: changes.length > 0,
+        };
+      });
+
+      res.status(200).json({ result });
+    },
+  );
 
   // --- Drive Applications ---
   router.get('/drives/:id/applications', async (req, res) => {
