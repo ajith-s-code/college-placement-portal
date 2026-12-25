@@ -63,36 +63,36 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
 
       <header className="sticky top-0 z-30 border-b-2 border-ink bg-board text-paper">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-6">
-            <div className="flex items-center gap-2.5">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
+            <div className="flex shrink-0 items-center gap-2.5">
               <span
                 aria-hidden="true"
                 className="font-board inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[2px] bg-amber text-lg font-extrabold leading-none text-ink"
               >
                 PB
               </span>
-              <span className="font-board truncate text-xl font-bold tracking-[0.05em] uppercase sm:text-2xl">
+              <span className="font-board whitespace-nowrap text-xl font-bold tracking-[0.05em] uppercase sm:text-2xl">
                 Placement Board
               </span>
             </div>
 
             {navItems.length > 0 && (
-              <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
+              <nav aria-label="Primary navigation" className="hidden items-center gap-0.5 md:flex lg:gap-1">
                 {navItems.map((item) => (
                   <NavLink
                     key={item.to}
                     to={item.to}
                     end={item.end}
                     className={({ isActive }) =>
-                      `inline-flex items-center gap-1.5 border-b-2 px-3 py-4 text-sm font-semibold transition-none ${
+                      `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-4 text-sm font-semibold transition-none lg:px-3 ${
                         isActive
                           ? 'border-amber text-paper'
                           : 'border-transparent text-paper/80 hover:text-paper'
                       }`
                     }
                   >
-                    <item.icon className="h-4 w-4" aria-hidden="true" />
+                    <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {item.label}
                   </NavLink>
                 ))}
@@ -102,18 +102,22 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {user && (
             <div className="flex shrink-0 items-center gap-3">
-              <div className="hidden text-right sm:block">
-                <p className="text-sm font-semibold leading-tight text-paper">{user.name}</p>
-                <p className="text-xs leading-tight text-paper/80">{ROLE_LABELS[user.role]}</p>
+              <div className="hidden max-w-[11rem] text-right lg:block">
+                <p className="truncate text-sm font-semibold leading-tight text-paper">
+                  {user.name}
+                </p>
+                <p className="truncate text-xs leading-tight text-paper/80">
+                  {ROLE_LABELS[user.role]}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleLogout()}
                 aria-label="Sign out"
                 title="Sign out"
-                className="inline-flex min-h-[38px] items-center gap-1.5 border border-paper/40 px-2.5 py-1.5 text-sm font-semibold text-paper hover:bg-paper hover:text-board"
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap border border-paper/40 px-2.5 py-1.5 text-sm font-semibold text-paper hover:bg-paper hover:text-board"
               >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">Sign out</span>
               </button>
             </div>

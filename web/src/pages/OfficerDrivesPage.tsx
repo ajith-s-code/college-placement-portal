@@ -9,7 +9,7 @@ import {
   SuccessBanner,
 } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatDriveDate } from '../lib/time';
+import { formatDateTime, formatDriveDate } from '../lib/time';
 
 interface DriveSummary {
   id: string;
@@ -436,7 +436,7 @@ export function OfficerDrivesPage() {
                           drive.location,
                           drive.packageDetails,
                           `Drive ${formatDriveDate(drive.driveDate)}`,
-                          `Deadline ${formatDriveDate(drive.deadline)}`,
+                          `Deadline ${formatDateTime(drive.deadline)}`,
                         ]
                           .filter(Boolean)
                           .join(' · ')}

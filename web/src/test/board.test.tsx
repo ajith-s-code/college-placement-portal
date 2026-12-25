@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
 import { RoundProgressLine } from '../components/RoundProgressLine';
 import { StatusFlap } from '../components/StatusFlap';
-import { formatTimeLeft } from '../lib/time';
+import { formatDateTime, formatTimeLeft } from '../lib/time';
 import { LoginPage } from '../pages/LoginPage';
 import { StudentHomePage } from '../pages/StudentHomePage';
 
@@ -74,6 +74,11 @@ describe('Departure Board design system primitives', () => {
     const closed = formatTimeLeft('2026-12-24T10:00:00Z', now);
     expect(closed.closed).toBe(true);
     expect(closed.label).toBe('Closed');
+  });
+
+  it('formatDateTime displays readable format like "5 Feb 2027, 5:00 pm"', () => {
+    const localDate = new Date(2027, 1, 5, 17, 0, 0).toISOString();
+    expect(formatDateTime(localDate)).toBe('5 Feb 2027, 5:00 pm');
   });
 });
 

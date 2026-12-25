@@ -6,7 +6,7 @@ import { ErrorBanner, LoadingBoard, SuccessBanner } from '../components/Feedback
 import { RoundProgressLine, type RoundProgressItem } from '../components/RoundProgressLine';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatDriveDate, formatTimeLeft } from '../lib/time';
+import { formatDateTime, formatDriveDate, formatTimeLeft } from '../lib/time';
 
 interface DriveDetail {
   id: string;
@@ -226,7 +226,7 @@ export function StudentDriveDetailPage() {
               </div>
 
               {/* Key facts row */}
-              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-rule bg-surface-alt px-4 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-rule bg-surface-alt px-4 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-5">
                 <div>
                   <dt className="text-xs font-semibold text-slate-muted">Location</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
@@ -243,6 +243,12 @@ export function StudentDriveDetailPage() {
                   <dt className="text-xs font-semibold text-slate-muted">Drive date</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
                     {formatDriveDate(drive.driveDate)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold text-slate-muted">Deadline</dt>
+                  <dd className="mt-0.5 text-base font-semibold text-ink">
+                    {formatDateTime(drive.deadline)}
                   </dd>
                 </div>
                 <div>

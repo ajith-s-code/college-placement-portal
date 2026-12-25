@@ -389,6 +389,94 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
       (await a1.agent.post(`/api/notifications/${s1NotifId}/read`).set('X-CSRF-Token', a1.csrf)).status,
     ).toBe(200);
   });
+
+  it('notifies newly eligible students when a published drive eligibility changes without duplicating existing alerts', async () => {
+    const w = await setupWorld();
+    const off = await w.login('officer@fake.edu');
+
+    const itDeptId = (
+      await w.db.query<{ id: number }>(
+        "INSERT INTO departments (code, name) VALUES ('IT', 'Information Technology') RETURNING id",
+      )
+    ).rows[0]!.id;
+    const itUserId = (
+      await w.db.query<{ id: string }>(
+        `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+         VALUES ('IT Student', 'it1@fake.edu', 'hash', 'student', $1, FALSE, TRUE, now())
+         RETURNING id::text AS id`,
+        [itDeptId],
+      )
+    ).rows[0]!.id;
+    await w.db.query(
+      `INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears)
+       VALUES ($1, '2026IT001', 2026, 8.2, 0)`,
+      [itUserId],
+    );
+
+    const compId = (
+      await off.agent
+        .post('/api/officer/companies')
+        .set('X-CSRF-Token', off.csrf)
+        .send({ name: 'Expand Co' })
+    ).body.company.id as string;
+
+    const driveId = (
+      await off.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', off.csrf)
+        .send({
+          companyId: compId,
+          title: 'Platform Engineer',
+          driveDate: '2027-02-25',
+          deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+          minCgpa: 7.0,
+          maxArrears: 0,
+          departmentIds: [w.cseId],
+          batchYears: [2026],
+        })
+    ).body.drive.id as string;
+
+    // Publish for CSE only -> 5 CSE eligible notified (not sInelig, not IT student)
+    const pubRes = await off.agent
+      .post(`/api/officer/drives/${driveId}/status`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ status: 'published' });
+    expect(pubRes.body.drive.notifiedStudents).toBe(5);
+
+    // Add IT department -> ONLY the 1 newly eligible IT student is notified (no duplicates!)
+    const addItRes = await off.agent
+      .patch(`/api/officer/drives/${driveId}`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ departmentIds: [w.cseId, itDeptId] });
+    expect(addItRes.status).toBe(200);
+    expect(addItRes.body.drive.notifiedStudents).toBe(1);
+
+    // Lower minCgpa & remove arrear limit -> ONLY sInelig (5.0 CGPA, 2 arrears) is notified
+    const relaxRes = await off.agent
+      .patch(`/api/officer/drives/${driveId}`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ minCgpa: 5.0, maxArrears: null });
+    expect(relaxRes.status).toBe(200);
+    expect(relaxRes.body.drive.notifiedStudents).toBe(1);
+
+    // Re-saving same eligibility -> ZERO new notifications
+    const repeatRes = await off.agent
+      .patch(`/api/officer/drives/${driveId}`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ minCgpa: 5.0, maxArrears: null });
+    expect(repeatRes.body.drive.notifiedStudents).toBe(0);
+
+    // Total drive_published notifications = exactly 7 (1 per eligible student)
+    const total = Number(
+      (
+        await w.db.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM notifications WHERE drive_id = $1',
+          [driveId],
+        )
+      ).rows[0]!.count,
+    );
+    expect(total).toBe(7);
+  });
 });
 
 describe('preparation materials CRUD and search', () => {

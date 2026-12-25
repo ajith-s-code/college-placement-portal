@@ -9,7 +9,7 @@ import {
 } from '../components/FeedbackStates';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatDriveDate } from '../lib/time';
+import { formatDateTime, formatDriveDate } from '../lib/time';
 
 interface DriveDetail {
   id: string;
@@ -141,19 +141,27 @@ export function OfficerDriveDetailPage() {
 
     setBusy(true);
     try {
-      await apiRequest(`/api/officer/drives/${drive.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          departmentIds: editDeptIds,
-          batchYears: parsedBatches,
-          minCgpa: Number(editMinCgpa),
-          maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
-          deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
-        }),
-      });
+      const res = await apiRequest<{ drive: { id: string; notifiedStudents?: number } }>(
+        `/api/officer/drives/${drive.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            departmentIds: editDeptIds,
+            batchYears: parsedBatches,
+            minCgpa: Number(editMinCgpa),
+            maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
+            deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
+          }),
+        },
+      );
       setShowEdit(false);
       await loadDrive(false);
-      setSuccess('Eligibility updated.');
+      const count = res.drive.notifiedStudents ?? 0;
+      setSuccess(
+        count > 0
+          ? `Eligibility updated. Notified ${count} newly eligible ${count === 1 ? 'student' : 'students'}.`
+          : 'Eligibility updated.',
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update eligibility.');
     } finally {
@@ -294,7 +302,7 @@ export function OfficerDriveDetailPage() {
                       drive.location,
                       drive.packageDetails,
                       `Drive ${formatDriveDate(drive.driveDate)}`,
-                      `Deadline ${formatDriveDate(drive.deadline)}`,
+                      `Deadline ${formatDateTime(drive.deadline)}`,
                     ]
                       .filter(Boolean)
                       .join(' · ')}

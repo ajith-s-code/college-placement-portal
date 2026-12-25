@@ -304,5 +304,14 @@ describe('Officer screens (Phase 6 part 2)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add company' }));
     expect(await screen.findByText('Company added.')).toBeInTheDocument();
+
+    // Officer name container stays hidden below lg so top menu is never crowded
+    const nameEl = screen.getByText('Nandini Rao');
+    expect(nameEl.parentElement?.className).toContain('hidden');
+    expect(nameEl.parentElement?.className).toContain('lg:block');
+    const navLinks = screen.getByRole('navigation', { name: /primary navigation/i }).querySelectorAll('a');
+    for (const link of navLinks) {
+      expect(link.className).toContain('whitespace-nowrap');
+    }
   });
 });

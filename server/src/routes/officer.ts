@@ -572,10 +572,11 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           deadline: string;
           min_cgpa: string;
           max_arrears: number | null;
+          status: string;
         }>(
           `SELECT title, description, location, package_details, drive_email,
                   drive_date::text AS drive_date, deadline::text AS deadline,
-                  min_cgpa::text AS min_cgpa, max_arrears
+                  min_cgpa::text AS min_cgpa, max_arrears, status::text AS status
            FROM drives
            WHERE id = $1`,
           [driveId],
@@ -623,12 +624,23 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           }
         }
 
+        let notifiedStudents = 0;
+        if (existing.status === 'published') {
+          const openCheck = await client.query<{ is_open: boolean }>(
+            'SELECT (deadline >= now()) AS is_open FROM drives WHERE id = $1',
+            [driveId],
+          );
+          if (openCheck.rows[0]?.is_open) {
+            notifiedStudents = await enqueueDrivePublishedNotifications(client, driveId);
+          }
+        }
+
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'drive.updated',
-          details: { driveId },
+          details: { driveId, notifiedStudents },
         });
-        return { id: driveId };
+        return { id: driveId, notifiedStudents };
       });
 
       res.status(200).json({ drive: updated });

@@ -9,7 +9,7 @@ import {
   SuccessBanner,
 } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatShortDate } from '../lib/time';
+import { formatDateTime } from '../lib/time';
 
 interface NotificationItem {
   id: string;
@@ -169,7 +169,7 @@ export function StudentNotificationsPage() {
                           {item.subject}
                         </h2>
                         <span className="text-xs font-semibold text-slate-muted">
-                          {formatShortDate(item.createdAt)}
+                          {formatDateTime(item.createdAt)}
                         </span>
                       </div>
                       <p className="text-sm leading-relaxed text-ink">{item.message}</p>
