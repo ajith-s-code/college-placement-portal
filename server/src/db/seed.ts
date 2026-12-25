@@ -1,35 +1,45 @@
 import { hashPassword } from './bootstrap.js';
 import type { DbClient, DbPool } from './types.js';
 
-// Fake campus data only — never use real student/staff details.
-export const FAKE_DEPARTMENTS: ReadonlyArray<{ code: string; name: string }> = [
-  { code: 'CSE', name: 'Computer Science and Engineering' },
-  { code: 'IT', name: 'Information Technology' },
-  { code: 'ECE', name: 'Electronics and Communication Engineering' },
-  { code: 'EEE', name: 'Electrical and Electronics Engineering' },
-  { code: 'MECH', name: 'Mechanical Engineering' },
-  { code: 'CIVIL', name: 'Civil Engineering' },
-  { code: 'AIDS', name: 'Artificial Intelligence and Data Science' },
-  { code: 'AIML', name: 'Artificial Intelligence and Machine Learning' },
-  { code: 'CSBS', name: 'Computer Science and Business Systems' },
-  { code: 'CYBER', name: 'Cyber Security' },
-  { code: 'CHEM', name: 'Chemical Engineering' },
-  { code: 'BIOTECH', name: 'Biotechnology' },
-  { code: 'BIOMED', name: 'Biomedical Engineering' },
-  { code: 'AERO', name: 'Aeronautical Engineering' },
-  { code: 'AUTO', name: 'Automobile Engineering' },
-  { code: 'PROD', name: 'Production Engineering' },
-  { code: 'MECHT', name: 'Mechatronics Engineering' },
-  { code: 'ROBO', name: 'Robotics and Automation' },
-  { code: 'TEXT', name: 'Textile Technology' },
-  { code: 'FOOD', name: 'Food Technology' },
-  { code: 'AGRI', name: 'Agricultural Engineering' },
-  { code: 'EIE', name: 'Electronics and Instrumentation Engineering' },
-  { code: 'MATH', name: 'Mathematics' },
-  { code: 'PHYS', name: 'Physics' },
-  { code: 'CHEMSC', name: 'Chemistry' },
-  { code: 'MBA', name: 'Master of Business Administration' },
-  { code: 'MCA', name: 'Master of Computer Applications' },
+export type DepartmentStream = 'aided' | 'unaided';
+
+export interface SeedDepartment {
+  code: string;
+  name: string;
+  stream: DepartmentStream;
+}
+
+// 25 UG courses treated as departments (8 Aided + 17 Unaided).
+// The two B.Sc. Computer Science courses remain separate with distinct codes and names.
+export const FAKE_DEPARTMENTS: ReadonlyArray<SeedDepartment> = [
+  // Aided UG (8)
+  { code: 'A-ENG', name: 'BA English Literature', stream: 'aided' },
+  { code: 'A-MATH', name: 'B.Sc. Mathematics', stream: 'aided' },
+  { code: 'A-PHYS', name: 'B.Sc. Physics', stream: 'aided' },
+  { code: 'A-CHEM', name: 'B.Sc. Chemistry', stream: 'aided' },
+  { code: 'A-BOT', name: 'B.Sc. Botany', stream: 'aided' },
+  { code: 'A-ZOO', name: 'B.Sc. Zoology', stream: 'aided' },
+  { code: 'A-BIOC', name: 'B.Sc. Biochemistry', stream: 'aided' },
+  { code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+
+  // Unaided UG (17)
+  { code: 'U-PSY', name: 'B.Sc. Psychology', stream: 'unaided' },
+  { code: 'U-BIOT', name: 'B.Sc. Biotechnology', stream: 'unaided' },
+  { code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
+  { code: 'U-BCA', name: 'BCA', stream: 'unaided' },
+  { code: 'U-CT', name: 'B.Sc. Computer Technology', stream: 'unaided' },
+  { code: 'U-IT', name: 'B.Sc. Information Technology', stream: 'unaided' },
+  { code: 'U-CSDA', name: 'B.Sc. CS with Data Analytics', stream: 'unaided' },
+  { code: 'U-AIML', name: 'B.Sc. Artificial Intelligence & Machine Learning', stream: 'unaided' },
+  { code: 'U-CDF', name: 'B.Sc. Costume Design & Fashion', stream: 'unaided' },
+  { code: 'U-COM', name: 'B.Com.', stream: 'unaided' },
+  { code: 'U-COMCA', name: 'B.Com. Computer Applications', stream: 'unaided' },
+  { code: 'U-COMPA', name: 'B.Com. Professional Accounting', stream: 'unaided' },
+  { code: 'U-COMBA', name: 'B.Com. Business Analytics', stream: 'unaided' },
+  { code: 'U-COMBI', name: 'B.Com. Banking & Insurance', stream: 'unaided' },
+  { code: 'U-COMAF', name: 'B.Com. Accounting & Finance', stream: 'unaided' },
+  { code: 'U-COMIT', name: 'B.Com. Information Technology', stream: 'unaided' },
+  { code: 'U-BBACA', name: 'BBA CA', stream: 'unaided' },
 ];
 
 const FIRST_NAMES = [
@@ -210,12 +220,14 @@ export async function seedFakeData(
   ]);
 
   return db.withTransaction(async (client) => {
-    // 1. Departments (27 campus departments)
+    // 1. Courses / Departments (8 Aided + 17 Unaided = 25 UG courses)
     const deptIdsByCode = new Map<string, number>();
     for (const dept of FAKE_DEPARTMENTS) {
       await client.query(
-        'INSERT INTO departments (code, name) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING',
-        [dept.code, dept.name],
+        `INSERT INTO departments (code, name, stream)
+         VALUES ($1, $2, $3::department_stream)
+         ON CONFLICT (code) DO NOTHING`,
+        [dept.code, dept.name, dept.stream],
       );
       const row = await client.query<{ id: number }>(
         'SELECT id FROM departments WHERE code = $1',
@@ -252,12 +264,13 @@ export async function seedFakeData(
       mustChangePassword: false,
     });
 
-    // 3. Coordinators (1 active per selected department)
-    const coordDeptCodes = ['CSE', 'IT', 'ECE', 'EEE', 'MECH'];
-    for (const code of coordDeptCodes) {
+    // 3. Coordinators (1 active per selected course; demo coordinator is Unaided B.Sc. CS)
+    const coordCodes = ['U-CS', 'A-CS', 'U-BCA', 'U-IT', 'U-COM'];
+    for (const code of coordCodes) {
+      const slug = code.toLowerCase().replace('-', '');
       await ensureUser(client, {
         name: `${code} Coordinator (Fake)`,
-        email: `coord.${code.toLowerCase()}@campus-fake.edu`,
+        email: `coord.${slug}@campus-fake.edu`,
         passwordHash: coordinatorHash,
         role: 'coordinator',
         departmentId: deptIdsByCode.get(code)!,
@@ -265,16 +278,16 @@ export async function seedFakeData(
       });
     }
 
-    // 4. Students (2 per department = 54 fake students across batches 2026 & 2027)
+    // 4. Students (2 per course = 50 fake students across batches 2026 & 2027)
     const studentIdsByReg = new Map<string, string>();
-
     for (let i = 0; i < FAKE_DEPARTMENTS.length; i += 1) {
       const dept = FAKE_DEPARTMENTS[i]!;
       const deptId = deptIdsByCode.get(dept.code)!;
+      const regSlug = dept.code.replace('-', '');
 
       for (let slot = 1; slot <= 2; slot += 1) {
         const batchYear = slot === 1 ? 2026 : i % 3 === 0 ? 2027 : 2026;
-        const regNo = `${batchYear}${dept.code}${String(slot).padStart(3, '0')}`;
+        const regNo = `${batchYear}${regSlug}${String(slot).padStart(3, '0')}`;
         const first = FIRST_NAMES[(i * 2 + slot) % FIRST_NAMES.length]!;
         const last = LAST_NAMES[(i + slot * 3) % LAST_NAMES.length]!;
         const cgpa = Number((5.8 + ((i * 7 + slot * 13) % 38) / 10).toFixed(2));
@@ -300,12 +313,12 @@ export async function seedFakeData(
       }
     }
 
-    // Also add 4 predictable CSE 2026 showcase students for clear test scenarios
+    // 4 predictable showcase students (demo student is Unaided B.Sc. Computer Science)
     const showcaseStudents = [
-      { reg: '2026CSE101', name: 'Ananya Verma', cgpa: 8.9, arrears: 0, batch: 2026, dept: 'CSE' },
-      { reg: '2026CSE102', name: 'Rohan Iyer', cgpa: 7.4, arrears: 0, batch: 2026, dept: 'CSE' },
-      { reg: '2026CSE103', name: 'Kavya Nair', cgpa: 6.2, arrears: 1, batch: 2026, dept: 'CSE' },
-      { reg: '2026IT101', name: 'Vikram Patel', cgpa: 8.1, arrears: 0, batch: 2026, dept: 'IT' },
+      { reg: '2026UCS101', name: 'Ananya Verma', cgpa: 8.9, arrears: 0, batch: 2026, dept: 'U-CS' },
+      { reg: '2026UCS102', name: 'Rohan Iyer', cgpa: 7.4, arrears: 0, batch: 2026, dept: 'U-CS' },
+      { reg: '2026UCS103', name: 'Kavya Nair', cgpa: 6.2, arrears: 1, batch: 2026, dept: 'U-CS' },
+      { reg: '2026ACS101', name: 'Vikram Patel', cgpa: 8.1, arrears: 0, batch: 2026, dept: 'A-CS' },
     ];
     for (const s of showcaseStudents) {
       const userId = await ensureUser(client, {
@@ -328,25 +341,35 @@ export async function seedFakeData(
     // 5. Companies (fake)
     const zenithId = await ensureCompany(client, 'Zenith Softworks (Fake)', 'https://zenith.example');
     const northstarId = await ensureCompany(client, 'Northstar Analytics (Fake)', 'https://northstar.example');
-    const cobaltId = await ensureCompany(client, 'Cobalt Systems (Fake)', 'https://cobalt.example');
+    const cobaltId = await ensureCompany(client, 'Cobalt Digital (Fake)', 'https://cobalt.example');
     const meridianId = await ensureCompany(client, 'Meridian Core Labs (Fake)', 'https://meridian.example');
     const harborId = await ensureCompany(client, 'Harbor Cloud Corp (Fake)', 'https://harbor.example');
-    const ridgeId = await ensureCompany(client, 'Ridge Engineering (Fake)', 'https://ridge.example');
+    const ledgerId = await ensureCompany(client, 'LedgerBridge FinServ (Fake)', 'https://ledgerbridge.example');
 
-    const cseId = deptIdsByCode.get('CSE')!;
-    const itId = deptIdsByCode.get('IT')!;
-    const eceId = deptIdsByCode.get('ECE')!;
-    const eeeId = deptIdsByCode.get('EEE')!;
-    const mechId = deptIdsByCode.get('MECH')!;
-    const aidsId = deptIdsByCode.get('AIDS')!;
+    const aCsId = deptIdsByCode.get('A-CS')!;
+    const aMathId = deptIdsByCode.get('A-MATH')!;
+    const uCsId = deptIdsByCode.get('U-CS')!;
+    const uBcaId = deptIdsByCode.get('U-BCA')!;
+    const uCtId = deptIdsByCode.get('U-CT')!;
+    const uItId = deptIdsByCode.get('U-IT')!;
+    const uCsdaId = deptIdsByCode.get('U-CSDA')!;
+    const uAimlId = deptIdsByCode.get('U-AIML')!;
+    const uComId = deptIdsByCode.get('U-COM')!;
+    const uComCaId = deptIdsByCode.get('U-COMCA')!;
+    const uComPaId = deptIdsByCode.get('U-COMPA')!;
+    const uComBaId = deptIdsByCode.get('U-COMBA')!;
+    const uComBiId = deptIdsByCode.get('U-COMBI')!;
+    const uComAfId = deptIdsByCode.get('U-COMAF')!;
+    const uComItId = deptIdsByCode.get('U-COMIT')!;
+    const uBbaCaId = deptIdsByCode.get('U-BBACA')!;
 
-    // 6. Drives (published open, published past deadline, draft, closed)
+    // 6. Drives (published open, published past deadline, draft, closed, commerce drive)
     const driveOpen1 = await ensureDrive(client, {
       companyId: zenithId,
-      title: 'Associate Software Engineer',
-      description: 'Fake campus drive: full-stack web engineering track.',
+      title: 'Associate Software Developer',
+      description: 'Fake campus drive: web application engineering track for CS and IT graduates.',
       location: 'Bengaluru (Hybrid)',
-      packageDetails: '8.5 LPA',
+      packageDetails: '5.5 LPA',
       driveEmail: 'careers@zenith.example',
       driveDateOffsetDays: 18,
       deadlineOffsetDays: 10,
@@ -354,7 +377,7 @@ export async function seedFakeData(
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
-      deptIds: [cseId, itId, aidsId, eceId],
+      deptIds: [aCsId, uCsId, uBcaId, uCtId, uItId, uCsdaId, uAimlId],
       batches: [2026],
       rounds: [
         { roundNo: 1, name: 'Online Aptitude & Coding', isFinal: false },
@@ -366,17 +389,17 @@ export async function seedFakeData(
     const driveOpen2 = await ensureDrive(client, {
       companyId: northstarId,
       title: 'Data Analyst Trainee',
-      description: 'Fake campus drive: SQL, BI dashboards, and business storytelling.',
+      description: 'Fake campus drive: SQL, BI dashboards, and reporting.',
       location: 'Chennai',
-      packageDetails: '6.2 LPA',
+      packageDetails: '4.2 LPA',
       driveEmail: 'campus@northstar.example',
       driveDateOffsetDays: 12,
-      deadlineOffsetDays: 3,
+      deadlineOffsetDays: 2, // within 3 days -> shows Amber "Closing soon"
       minCgpa: 6.0,
       maxArrears: null,
       status: 'published',
       createdBy: officer1Id,
-      deptIds: [cseId, itId, eceId, eeeId, aidsId],
+      deptIds: [aMathId, aCsId, uCsId, uBcaId, uCsdaId, uComBaId],
       batches: [2026],
       rounds: [
         { roundNo: 1, name: 'SQL & Data Test', isFinal: false },
@@ -386,93 +409,93 @@ export async function seedFakeData(
 
     const drivePastDeadline = await ensureDrive(client, {
       companyId: cobaltId,
-      title: 'Embedded Firmware Intern',
+      title: 'Junior QA Analyst',
       description: 'Fake drive whose deadline has passed, showing applied drives remain visible after close.',
-      location: 'Hyderabad (On-site)',
-      packageDetails: '25,000/month stipend (PPO 7.5 LPA)',
+      location: 'Coimbatore (On-site)',
+      packageDetails: '3.6 LPA',
       driveEmail: 'hiring@cobalt.example',
       driveDateOffsetDays: 5,
-      deadlineOffsetDays: 2, // temporarily future so seed application trigger passes, updated below
+      deadlineOffsetDays: 2,
       minCgpa: 7.0,
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
-      deptIds: [cseId, eceId, eeeId],
+      deptIds: [aCsId, uCsId, uBcaId, uItId],
       batches: [2026],
       rounds: [
-        { roundNo: 1, name: 'Microcontroller Screening', isFinal: false },
+        { roundNo: 1, name: 'Testing Aptitude', isFinal: false },
         { roundNo: 2, name: 'Panel Interview', isFinal: true },
       ],
     });
 
     await ensureDrive(client, {
       companyId: meridianId,
-      title: 'Product Engineering Fellow',
+      title: 'Product Support Associate',
       description: 'Fake draft drive not yet visible to students.',
       location: 'Remote',
-      packageDetails: '9.0 LPA',
+      packageDetails: '4.0 LPA',
       driveEmail: 'fellows@meridian.example',
       driveDateOffsetDays: 30,
       deadlineOffsetDays: 20,
-      minCgpa: 7.5,
+      minCgpa: 7.0,
       maxArrears: 0,
       status: 'draft',
       createdBy: officer1Id,
-      deptIds: [cseId, itId],
+      deptIds: [aCsId, uCsId, uItId],
       batches: [2026, 2027],
       rounds: [
-        { roundNo: 1, name: 'Coding Screen', isFinal: false },
-        { roundNo: 2, name: 'Design Interview', isFinal: true },
+        { roundNo: 1, name: 'Communication Screen', isFinal: false },
+        { roundNo: 2, name: 'Final Interview', isFinal: true },
       ],
     });
 
     const driveClosed = await ensureDrive(client, {
       companyId: harborId,
-      title: 'Cloud Operations Associate',
+      title: 'Cloud Support Associate',
       description: 'Fake completed drive with final round selections.',
       location: 'Pune (Hybrid)',
-      packageDetails: '6.8 LPA',
+      packageDetails: '4.8 LPA',
       driveEmail: 'ops@harbor.example',
       driveDateOffsetDays: -10,
-      deadlineOffsetDays: 1, // temporarily future for seeding historical rows, closed below
+      deadlineOffsetDays: 1,
       minCgpa: 7.0,
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
-      deptIds: [cseId, itId, eceId],
+      deptIds: [aCsId, uCsId, uItId],
       batches: [2026],
       rounds: [
-        { roundNo: 1, name: 'Linux & Networking Test', isFinal: false },
+        { roundNo: 1, name: 'Networking & Systems Test', isFinal: false },
         { roundNo: 2, name: 'Final Technical & HR', isFinal: true },
       ],
     });
 
     await ensureDrive(client, {
-      companyId: ridgeId,
-      title: 'Graduate Mechanical Trainee',
-      description: 'Fake core engineering drive for mechanical department.',
+      companyId: ledgerId,
+      title: 'Accounts & Audit Trainee',
+      description: 'Fake commerce and banking drive for UG commerce courses.',
       location: 'Coimbatore (On-site)',
-      packageDetails: '5.5 LPA',
-      driveEmail: 'campus@ridge.example',
+      packageDetails: '3.8 LPA',
+      driveEmail: 'campus@ledgerbridge.example',
       driveDateOffsetDays: 22,
       deadlineOffsetDays: 14,
       minCgpa: 6.5,
       maxArrears: 1,
       status: 'published',
       createdBy: officer1Id,
-      deptIds: [mechId],
+      deptIds: [uComId, uComCaId, uComPaId, uComBaId, uComBiId, uComAfId, uComItId, uBbaCaId],
       batches: [2026],
       rounds: [
-        { roundNo: 1, name: 'Core Aptitude', isFinal: false },
-        { roundNo: 2, name: 'Technical Panel', isFinal: true },
+        { roundNo: 1, name: 'Accounting & Aptitude', isFinal: false },
+        { roundNo: 2, name: 'HR Panel', isFinal: true },
       ],
     });
 
     // 7. Seed sample applications and results (idempotent)
-    const ananyaId = studentIdsByReg.get('2026CSE101')!;
-    const rohanId = studentIdsByReg.get('2026CSE102')!;
-    const kavyaId = studentIdsByReg.get('2026CSE103')!;
-    const vikramId = studentIdsByReg.get('2026IT101')!;
+    const ananyaId = studentIdsByReg.get('2026UCS101')!;
+    const rohanId = studentIdsByReg.get('2026UCS102')!;
+    const kavyaId = studentIdsByReg.get('2026UCS103')!;
+    const vikramId = studentIdsByReg.get('2026ACS101')!;
 
     async function ensureApplication(driveId: string, studentId: string): Promise<string> {
       const existing = await client.query<{ id: string }>(
@@ -489,14 +512,10 @@ export async function seedFakeData(
       return inserted.rows[0]!.id;
     }
 
-    // Open drive 1: Ananya registered; Vikram registered
     await ensureApplication(driveOpen1, ananyaId);
     await ensureApplication(driveOpen1, vikramId);
-
-    // Open drive 2: Kavya eligible (6.2, 1 arrear, no arrear limit) and registered
     await ensureApplication(driveOpen2, kavyaId);
 
-    // Past-deadline drive: only apply if still open (first run), then push deadline to past
     const cobaltState = await client.query<{ deadline_open: boolean }>(
       'SELECT deadline >= now() AS deadline_open FROM drives WHERE id = $1',
       [drivePastDeadline],
@@ -510,7 +529,6 @@ export async function seedFakeData(
       );
     }
 
-    // Closed historical drive: seed applications + round results, then close drive
     const harborState = await client.query<{ status: string }>(
       'SELECT status::text AS status FROM drives WHERE id = $1',
       [driveClosed],
@@ -527,7 +545,7 @@ export async function seedFakeData(
       const r1 = roundsRes.rows.find((r) => r.round_no === 1)!;
       const r2 = roundsRes.rows.find((r) => r.is_final)!;
 
-      // Ananya cleared both rounds -> selected
+      // Ananya (U-CS) cleared both rounds -> selected
       await client.query(
         `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by)
          VALUES ($1, $2, $3, 'cleared', $4), ($5, $2, $3, 'cleared', $4)
@@ -536,7 +554,7 @@ export async function seedFakeData(
       );
       await client.query("UPDATE applications SET status = 'selected' WHERE id = $1", [ananyaApp]);
 
-      // Rohan cleared round 1, absent round 2 -> rejected
+      // Rohan (U-CS) cleared round 1, absent round 2 -> rejected
       await client.query(
         `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by)
          VALUES ($1, $2, $3, 'cleared', $4), ($5, $2, $3, 'absent', $4)
@@ -545,7 +563,7 @@ export async function seedFakeData(
       );
       await client.query("UPDATE applications SET status = 'rejected' WHERE id = $1", [rohanApp]);
 
-      // Vikram cleared round 1 (not yet recorded for final) -> shortlisted
+      // Vikram (A-CS) cleared round 1 (awaiting final) -> shortlisted
       await client.query(
         `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by)
          VALUES ($1, $2, $3, 'cleared', $4)
@@ -612,7 +630,6 @@ export async function seedFakeData(
       }
     }
 
-    // Return accurate totals
     const counts = await client.query<{
       departments: string;
       users: string;

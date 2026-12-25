@@ -3,6 +3,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import {
+  DepartmentStreamPicker,
+  type DepartmentOption,
+} from '../components/DepartmentStreamPicker';
+import {
   ErrorBanner,
   LoadingBoard,
   SuccessBanner,
@@ -25,16 +29,10 @@ interface DriveDetail {
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   matchingStudentCount?: number;
-  departments: Array<{ id: number; code: string; name: string }>;
+  departments: Array<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>;
   batchYears: number[];
   rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
   attachments: Array<{ id: string; fileName: string; fileId: string | null; downloadUrl: string }>;
-}
-
-interface DepartmentOption {
-  id: number;
-  code: string;
-  name: string;
 }
 
 interface ApplicantRow {
@@ -422,40 +420,11 @@ export function OfficerDriveDetailPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <p className="text-sm font-semibold text-ink">
-                      Eligible departments ({editDeptIds.length} selected)
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {allDepartments.map((dept) => {
-                        const checked = editDeptIds.includes(dept.id);
-                        return (
-                          <label
-                            key={dept.id}
-                            className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-semibold ${
-                              checked
-                                ? 'border-board bg-board text-paper'
-                                : 'border-rule bg-surface-alt text-ink'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              className="sr-only"
-                              checked={checked}
-                              onChange={() =>
-                                setEditDeptIds((prev) =>
-                                  prev.includes(dept.id)
-                                    ? prev.filter((id) => id !== dept.id)
-                                    : [...prev, dept.id],
-                                )
-                              }
-                            />
-                            {dept.code}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <DepartmentStreamPicker
+                    departments={allDepartments}
+                    selectedIds={editDeptIds}
+                    onChange={setEditDeptIds}
+                  />
 
                   <div className="flex gap-2">
                     <button

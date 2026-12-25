@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
+import { DepartmentStreamPicker } from '../components/DepartmentStreamPicker';
 import { OfficerCompaniesPage } from '../pages/OfficerCompaniesPage';
 import { OfficerDriveDetailPage } from '../pages/OfficerDriveDetailPage';
 import { OfficerResultsPage } from '../pages/OfficerResultsPage';
@@ -48,8 +50,8 @@ describe('Officer screens (Phase 6 part 2)', () => {
       if (url.endsWith('/api/officer/departments')) {
         return jsonRes({
           items: [
-            { id: 1, code: 'CSE', name: 'Computer Science' },
-            { id: 2, code: 'MECH', name: 'Mechanical' },
+            { id: 1, code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+            { id: 2, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
           ],
         });
       }
@@ -69,7 +71,7 @@ describe('Officer screens (Phase 6 part 2)', () => {
             maxArrears: 0,
             status,
             matchingStudentCount: 0,
-            departments: [{ id: 2, code: 'MECH', name: 'Mechanical' }],
+            departments: [{ id: 2, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' }],
             batchYears: [2026],
             rounds: [{ id: '1', roundNo: 1, name: 'Test', isFinal: true }],
             attachments: [],
@@ -313,5 +315,40 @@ describe('Officer screens (Phase 6 part 2)', () => {
     for (const link of navLinks) {
       expect(link.className).toContain('whitespace-nowrap');
     }
+  });
+
+  it('DepartmentStreamPicker groups Aided and Unaided courses with independent Select all controls', () => {
+    function Harness() {
+      const [selected, setSelected] = useState<number[]>([]);
+      return (
+        <div>
+          <span data-testid="selected-count">{selected.join(',')}</span>
+          <DepartmentStreamPicker
+            departments={[
+              { id: 1, code: 'A-ENG', name: 'BA English Literature', stream: 'aided' },
+              { id: 2, code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+              { id: 3, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
+              { id: 4, code: 'U-BCA', name: 'BCA', stream: 'unaided' },
+            ]}
+            selectedIds={selected}
+            onChange={setSelected}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByText(/^Aided \(0\/2 selected\)$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Unaided \(0\/2 selected\)$/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select all aided' }));
+    expect(screen.getByTestId('selected-count')).toHaveTextContent('1,2');
+    expect(screen.getByText(/^Aided \(2\/2 selected\)$/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select all unaided' }));
+    expect(screen.getByTestId('selected-count')).toHaveTextContent('1,2,3,4');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear aided' }));
+    expect(screen.getByTestId('selected-count')).toHaveTextContent('3,4');
   });
 });

@@ -161,8 +161,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
   // --- Departments (read-only list for drive eligibility selection) ---
   router.get('/departments', async (_req, res) => {
-    const rowsRes = await deps.db.query<{ id: number; code: string; name: string }>(
-      'SELECT id, code, name FROM departments ORDER BY code ASC',
+    const rowsRes = await deps.db.query<{
+      id: number;
+      code: string;
+      name: string;
+      stream: 'aided' | 'unaided';
+    }>(
+      'SELECT id, code, name, stream::text AS stream FROM departments ORDER BY stream ASC, code ASC',
     );
     res.status(200).json({ items: rowsRes.rows });
   });
@@ -401,12 +406,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     }
 
     const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes] = await Promise.all([
-      deps.db.query<{ id: number; code: string; name: string }>(
-        `SELECT dep.id, dep.code, dep.name
+      deps.db.query<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>(
+        `SELECT dep.id, dep.code, dep.name, dep.stream::text AS stream
          FROM drive_departments dd
          JOIN departments dep ON dep.id = dd.department_id
          WHERE dd.drive_id = $1
-         ORDER BY dep.code ASC`,
+         ORDER BY dep.stream ASC, dep.code ASC`,
         [driveId],
       ),
       deps.db.query<{ batch_year: number }>(

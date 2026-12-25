@@ -17,8 +17,8 @@ async function main() {
     console.log('Demo accounts (development only; passwords read from .env, never printed):');
     console.log('  Super Admin : superadmin@campus-fake.edu  (DEV_SUPER_ADMIN_PASSWORD)');
     console.log('  Officer     : officer1@campus-fake.edu    (DEV_OFFICER_PASSWORD)');
-    console.log('  Coordinator : coord.cse@campus-fake.edu   (DEV_COORDINATOR_PASSWORD)');
-    console.log('  Student     : 2026cse101@student-fake.edu (DEV_STUDENT_PASSWORD)');
+    console.log('  Coordinator : coord.ucs@campus-fake.edu   (U-CS Unaided, DEV_COORDINATOR_PASSWORD)');
+    console.log('  Student     : 2026ucs101@student-fake.edu (U-CS Unaided, DEV_STUDENT_PASSWORD)');
   } finally {
     await db.close();
   }

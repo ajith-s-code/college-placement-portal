@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 007 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 008 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -54,12 +54,13 @@ describe('migrations', () => {
       '005_stored_files.sql',
       '006_drive_details_and_rules.sql',
       '007_notification_worker_lease.sql',
+      '008_department_stream.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(7);
+    expect(second.skipped).toHaveLength(8);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -113,7 +114,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(7);
+    expect(result.applied).toHaveLength(8);
   });
 
   it('rolls back cleanly if a migration fails midway', async () => {
@@ -654,7 +655,7 @@ describe('bootstrap and fake seed data', () => {
     expect(audit.rows[0]!.action).toBe('super_admin.bootstrapped');
   });
 
-  it('seeds 27 departments and fake campus data idempotently', async () => {
+  it('seeds 25 UG courses (8 aided, 17 unaided) and fake campus data idempotently', async () => {
     const db = await track(await createMigratedTestDb());
 
     const testPasswords = {
@@ -664,8 +665,8 @@ describe('bootstrap and fake seed data', () => {
       student: 'FakeTestStudent!2026',
     };
     const run1 = await seedFakeData(db, testPasswords);
-    expect(run1.departments).toBe(27);
-    expect(run1.students).toBe(58); // 2 per dept (54) + 4 showcase students
+    expect(run1.departments).toBe(25);
+    expect(run1.students).toBe(54); // 2 per course (50) + 4 showcase students
     expect(run1.companies).toBe(6);
     expect(run1.drives).toBe(6);
     expect(run1.applications).toBe(8);
@@ -675,28 +676,52 @@ describe('bootstrap and fake seed data', () => {
     const run2 = await seedFakeData(db, testPasswords);
     expect(run2).toEqual(run1);
 
+    // Verify Aided (8) and Unaided (17) counts and separate CS courses
+    const streams = await db.query<{ stream: string; count: string }>(
+      'SELECT stream::text AS stream, count(*)::text AS count FROM departments GROUP BY stream ORDER BY stream',
+    );
+    expect(streams.rows).toEqual([
+      { stream: 'aided', count: '8' },
+      { stream: 'unaided', count: '17' },
+    ]);
+
+    const csCourses = await db.query<{ code: string; name: string; stream: string }>(
+      "SELECT code, name, stream::text AS stream FROM departments WHERE code IN ('A-CS', 'U-CS') ORDER BY code",
+    );
+    expect(csCourses.rows).toEqual([
+      { code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+      { code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
+    ]);
+
+    // Verify demo student and demo coordinator belong to Unaided B.Sc. Computer Science
+    const demoCoord = await db.query<{ code: string }>(
+      `SELECT d.code FROM users u JOIN departments d ON d.id = u.department_id
+       WHERE lower(u.email) = 'coord.ucs@campus-fake.edu'`,
+    );
+    expect(demoCoord.rows[0]?.code).toBe('U-CS');
+
     // Verify closed drive results reflect the exact status rules
     const statuses = await db.query<{ register_no: string; status: string }>(
       `SELECT sp.register_no, a.status::text AS status
        FROM applications a
        JOIN drives d ON d.id = a.drive_id
        JOIN student_profiles sp ON sp.user_id = a.student_id
-       WHERE d.title = 'Cloud Operations Associate'
+       WHERE d.title = 'Cloud Support Associate'
        ORDER BY sp.register_no`,
     );
     expect(statuses.rows).toEqual([
-      { register_no: '2026CSE101', status: 'selected' },
-      { register_no: '2026CSE102', status: 'rejected' },
-      { register_no: '2026IT101', status: 'shortlisted' },
+      { register_no: '2026ACS101', status: 'shortlisted' },
+      { register_no: '2026UCS101', status: 'selected' },
+      { register_no: '2026UCS102', status: 'rejected' },
     ]);
 
     // Verify optional location and package_details columns are populated
     const driveDetails = await db.query<{ location: string | null; package_details: string | null }>(
-      "SELECT location, package_details FROM drives WHERE title = 'Associate Software Engineer'",
+      "SELECT location, package_details FROM drives WHERE title = 'Associate Software Developer'",
     );
     expect(driveDetails.rows[0]).toEqual({
       location: 'Bengaluru (Hybrid)',
-      package_details: '8.5 LPA',
+      package_details: '5.5 LPA',
     });
   });
 });

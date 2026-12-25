@@ -3,6 +3,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import {
+  DepartmentStreamPicker,
+  type DepartmentOption,
+} from '../components/DepartmentStreamPicker';
+import {
   EmptyState,
   ErrorBanner,
   LoadingBoard,
@@ -28,12 +32,6 @@ interface DriveSummary {
 
 interface CompanyOption {
   id: string;
-  name: string;
-}
-
-interface DepartmentOption {
-  id: number;
-  code: string;
   name: string;
 }
 
@@ -105,12 +103,6 @@ export function OfficerDrivesPage() {
   useEffect(() => {
     void loadDrives(true);
   }, [loadDrives]);
-
-  const toggleDept = (id: number) => {
-    setSelectedDeptIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  };
 
   const handleCreateDrive = async (event: FormEvent) => {
     event.preventDefault();
@@ -334,32 +326,11 @@ export function OfficerDrivesPage() {
                 />
               </div>
 
-              <div>
-                <p className="text-sm font-semibold text-ink">Eligible departments</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {departments.map((dept) => {
-                    const checked = selectedDeptIds.includes(dept.id);
-                    return (
-                      <label
-                        key={dept.id}
-                        className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-semibold ${
-                          checked
-                            ? 'border-board bg-board text-paper'
-                            : 'border-rule bg-surface-alt text-ink'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="sr-only"
-                          checked={checked}
-                          onChange={() => toggleDept(dept.id)}
-                        />
-                        {dept.code}
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
+              <DepartmentStreamPicker
+                departments={departments}
+                selectedIds={selectedDeptIds}
+                onChange={setSelectedDeptIds}
+              />
 
               <div className="flex gap-2">
                 <button

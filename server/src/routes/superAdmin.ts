@@ -28,6 +28,7 @@ const createDepartmentSchema = z
       .max(20)
       .regex(/^[A-Z0-9_-]+$/, 'Department code may contain only letters, numbers, _ and -.'),
     name: z.string().trim().min(2).max(120),
+    stream: z.enum(['aided', 'unaided']).default('unaided'),
   })
   .strict();
 
@@ -42,11 +43,13 @@ const updateDepartmentSchema = z
       .regex(/^[A-Z0-9_-]+$/)
       .optional(),
     name: z.string().trim().min(2).max(120).optional(),
+    stream: z.enum(['aided', 'unaided']).optional(),
   })
   .strict()
-  .refine((val) => val.code !== undefined || val.name !== undefined, {
-    message: 'Provide code or name to update.',
-  });
+  .refine(
+    (val) => val.code !== undefined || val.name !== undefined || val.stream !== undefined,
+    { message: 'Provide code, name, or stream to update.' },
+  );
 
 const createStaffSchema = z
   .object({
@@ -83,6 +86,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       id: number;
       code: string;
       name: string;
+      stream: 'aided' | 'unaided';
       student_count: string;
       has_active_coordinator: boolean;
     }>(
@@ -90,12 +94,13 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
          d.id,
          d.code,
          d.name,
+         d.stream::text AS stream,
          (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active) AS student_count,
          EXISTS (
            SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role = 'coordinator' AND u.is_active
          ) AS has_active_coordinator
        FROM departments d
-       ORDER BY d.code ASC
+       ORDER BY d.stream ASC, d.code ASC
        LIMIT $1 OFFSET $2`,
       [pagination.limit, pagination.offset],
     );
@@ -106,6 +111,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           id: r.id,
           code: r.code,
           name: r.name,
+          stream: r.stream,
           studentCount: Number(r.student_count),
           hasActiveCoordinator: r.has_active_coordinator,
         })),
@@ -119,15 +125,20 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     const input = createDepartmentSchema.parse(req.body);
     try {
       const created = await deps.db.withTransaction(async (client) => {
-        const result = await client.query<{ id: number; code: string; name: string }>(
-          'INSERT INTO departments (code, name) VALUES ($1, $2) RETURNING id, code, name',
-          [input.code, input.name],
+        const result = await client.query<{
+          id: number;
+          code: string;
+          name: string;
+          stream: 'aided' | 'unaided';
+        }>(
+          'INSERT INTO departments (code, name, stream) VALUES ($1, $2, $3::department_stream) RETURNING id, code, name, stream::text AS stream',
+          [input.code, input.name, input.stream],
         );
         const dept = result.rows[0]!;
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'department.created',
-          details: { departmentId: dept.id, code: dept.code, name: dept.name },
+          details: { departmentId: dept.id, code: dept.code, name: dept.name, stream: dept.stream },
         });
         return dept;
       });
@@ -146,8 +157,13 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
 
     try {
       const updated = await deps.db.withTransaction(async (client) => {
-        const existing = await client.query<{ id: number; code: string; name: string }>(
-          'SELECT id, code, name FROM departments WHERE id = $1',
+        const existing = await client.query<{
+          id: number;
+          code: string;
+          name: string;
+          stream: 'aided' | 'unaided';
+        }>(
+          'SELECT id, code, name, stream::text AS stream FROM departments WHERE id = $1',
           [id],
         );
         if (!existing.rows[0]) {
@@ -156,15 +172,21 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
 
         const nextCode = input.code ?? existing.rows[0].code;
         const nextName = input.name ?? existing.rows[0].name;
+        const nextStream = input.stream ?? existing.rows[0].stream;
 
-        const result = await client.query<{ id: number; code: string; name: string }>(
-          'UPDATE departments SET code = $2, name = $3 WHERE id = $1 RETURNING id, code, name',
-          [id, nextCode, nextName],
+        const result = await client.query<{
+          id: number;
+          code: string;
+          name: string;
+          stream: 'aided' | 'unaided';
+        }>(
+          'UPDATE departments SET code = $2, name = $3, stream = $4::department_stream WHERE id = $1 RETURNING id, code, name, stream::text AS stream',
+          [id, nextCode, nextName, nextStream],
         );
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'department.updated',
-          details: { departmentId: id, code: nextCode, name: nextName },
+          details: { departmentId: id, code: nextCode, name: nextName, stream: nextStream },
         });
         return result.rows[0]!;
       });
