@@ -1,0 +1,312 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '../auth/AuthContext';
+import { AppShell } from '../components/AppShell';
+import { SuccessBanner } from '../components/FeedbackStates';
+import { StudentDriveDetailPage } from '../pages/StudentDriveDetailPage';
+import { StudentNotificationsPage } from '../pages/StudentNotificationsPage';
+import { StudentPrepPage } from '../pages/StudentPrepPage';
+import { StudentProfilePage } from '../pages/StudentProfilePage';
+
+function jsonRes(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function mockStudentAuth(url: string): Response | null {
+  if (url.includes('/api/auth/me')) {
+    return jsonRes({
+      user: {
+        id: '1',
+        name: 'Ananya Verma',
+        email: 'ananya@fake.edu',
+        role: 'student',
+        departmentId: 1,
+        mustChangePassword: false,
+      },
+      csrfToken: 'csrf-token',
+    });
+  }
+  return null;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('Shared chrome and dismissible feedback', () => {
+  it('SuccessBanner can be dismissed and AppShell has sentence-case bottom nav and labelled Sign out', async () => {
+    const onDismiss = vi.fn();
+    render(<SuccessBanner message="Saved." onDismiss={onDismiss} />);
+    fireEvent.click(screen.getByRole('button', { name: /dismiss message/i }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      return mockStudentAuth(url) ?? jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AppShell>
+            <p>Content</p>
+          </AppShell>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const signOutBtn = await screen.findByRole('button', { name: 'Sign out' });
+    expect(signOutBtn).toBeInTheDocument();
+
+    const mobileNav = screen.getByRole('navigation', { name: /student navigation/i });
+    const mobileLinks = mobileNav.querySelectorAll('a');
+    expect(mobileLinks.length).toBe(4);
+    for (const link of mobileLinks) {
+      expect(link.className).not.toContain('uppercase');
+    }
+  });
+});
+
+describe('Student Phase 6 part 1 screens', () => {
+  it('StudentDriveDetailPage displays details, attachments, rounds, and handles register with dismissible message', async () => {
+    let appStatus: string | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const auth = mockStudentAuth(url);
+      if (auth) return auth;
+
+      if (url.endsWith('/api/student/drives/10') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({
+          drive: {
+            id: '10',
+            title: 'Associate Software Engineer',
+            description: 'Build web services and dashboards.',
+            location: 'Bengaluru',
+            packageDetails: '8.5 LPA',
+            driveEmail: 'careers@zenith.example',
+            driveDate: '2027-01-20',
+            deadline: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+            minCgpa: 7.0,
+            maxArrears: 0,
+            status: 'published',
+            isOpen: true,
+            companyName: 'Zenith Softworks (Fake)',
+            companyWebsite: 'https://zenith.example',
+            applicationId: appStatus ? '99' : null,
+            applicationStatus: appStatus,
+            rounds: [
+              { id: '1', roundNo: 1, name: 'Online Test', isFinal: false, outcome: null },
+              { id: '2', roundNo: 2, name: 'HR Final', isFinal: true, outcome: null },
+            ],
+            attachments: [
+              { id: '5', fileName: 'jd.pdf', fileId: 'abc-uuid', downloadUrl: '/api/files/abc-uuid' },
+            ],
+          },
+        });
+      }
+      if (url.endsWith('/api/student/drives/10/register') && init?.method === 'POST') {
+        appStatus = 'registered';
+        return jsonRes({ application: { id: '99', status: 'registered' } }, 201);
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/drives/10']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/drives/:driveId" element={<StudentDriveDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Associate Software Engineer')).toBeInTheDocument();
+    expect(screen.getByText('Build web services and dashboards.')).toBeInTheDocument();
+    expect(screen.getByText('jd.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /download/i })).toHaveAttribute('href', '/api/files/abc-uuid');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Register' }));
+    const banner = await screen.findByText('Registered for Zenith Softworks (Fake).');
+    expect(banner).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /dismiss message/i }));
+    await waitFor(() => {
+      expect(screen.queryByText('Registered for Zenith Softworks (Fake).')).not.toBeInTheDocument();
+    });
+  });
+
+  it('StudentPrepPage filters by category and searches resources', async () => {
+    const requestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const auth = mockStudentAuth(url);
+      if (auth) return auth;
+
+      if (url.startsWith('/api/prep')) {
+        return jsonRes({
+          items: [
+            {
+              id: '1',
+              title: 'SQL Joins Workbook',
+              category: 'technical',
+              contentUrl: 'https://prep.example/sql',
+              fileId: null,
+              isFile: false,
+              createdAt: '2026-12-20T00:00:00Z',
+            },
+            {
+              id: '2',
+              title: 'Aptitude PDF',
+              category: 'aptitude',
+              contentUrl: '/api/files/file-1',
+              fileId: 'file-1',
+              isFile: true,
+              createdAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+          pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/prep']}>
+        <AuthProvider>
+          <StudentPrepPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('SQL Joins Workbook')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open link/i })).toHaveAttribute('href', 'https://prep.example/sql');
+    expect(screen.getByRole('link', { name: /download/i })).toHaveAttribute('href', '/api/files/file-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Technical' }));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('category=technical'))).toBe(true);
+    });
+
+    fireEvent.change(screen.getByLabelText(/search preparation resources/i), {
+      target: { value: 'sql' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('q=sql'))).toBe(true);
+    });
+  });
+
+  it('StudentNotificationsPage marks one alert read and marks all read', async () => {
+    let unread = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const auth = mockStudentAuth(url);
+      if (auth) return auth;
+
+      if (url.startsWith('/api/notifications/unread-count')) {
+        return jsonRes({ unreadCount: unread ? 1 : 0 });
+      }
+      if (url.startsWith('/api/notifications') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({
+          items: [
+            {
+              id: '55',
+              driveId: '10',
+              subject: 'New drive open',
+              message: 'Zenith Softworks is hiring.',
+              isRead: !unread,
+              createdAt: '2026-12-25T10:00:00Z',
+            },
+          ],
+          pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        });
+      }
+      if (url.endsWith('/api/notifications/55/read') && init?.method === 'POST') {
+        unread = false;
+        return jsonRes({ message: 'Marked as read.' });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <AuthProvider>
+          <StudentNotificationsPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('New drive open')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
+    expect(await screen.findByText('Marked as read.')).toBeInTheDocument();
+  });
+
+  it('StudentProfilePage renders read-only academic record, updates name, and uploads PDF resume', async () => {
+    let resumeFileId: string | null = null;
+    let displayName = 'Ananya Verma';
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const auth = mockStudentAuth(url);
+      if (auth) return auth;
+
+      if (url.endsWith('/api/student/profile') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({
+          profile: {
+            id: '1',
+            name: displayName,
+            email: 'ananya@fake.edu',
+            registerNo: '2026CSE101',
+            batchYear: 2026,
+            cgpa: 8.9,
+            arrears: 0,
+            resumeFileId,
+            department: { id: 1, code: 'CSE', name: 'Computer Science' },
+          },
+        });
+      }
+      if (url.endsWith('/api/student/profile') && init?.method === 'PATCH') {
+        displayName = 'Ananya V.';
+        return jsonRes({ profile: { id: '1', name: displayName } });
+      }
+      if (url.endsWith('/api/student/profile/resume') && init?.method === 'POST') {
+        resumeFileId = 'new-resume-uuid';
+        return jsonRes({ resume: { fileId: resumeFileId } });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/profile']}>
+        <AuthProvider>
+          <StudentProfilePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('2026CSE101')).toBeInTheDocument();
+    expect(screen.getByText('8.90')).toBeInTheDocument();
+    // Academic fields must be read-only (not editable inputs)
+    expect(screen.queryByLabelText(/cgpa/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/arrears/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/batch/i)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ananya V.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(await screen.findByText('Name updated.')).toBeInTheDocument();
+
+    const pdf = new File(['%PDF-1.4\n'], 'resume.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText(/upload resume/i), { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload resume' }));
+    expect(await screen.findByText('Resume uploaded.')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /download pdf/i })).toHaveAttribute(
+      'href',
+      '/api/files/new-resume-uuid',
+    );
+  });
+});

@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import {
   EmptyState,
@@ -113,8 +114,8 @@ export function StudentHomePage() {
       setFeedback({
         kind: 'success',
         message: isReregister
-          ? `Re-registered for ${drive.companyName} — ${drive.title}.`
-          : `Registered for ${drive.companyName} — ${drive.title}.`,
+          ? `Re-registered for ${drive.companyName}.`
+          : `Registered for ${drive.companyName}.`,
       });
     } catch (err) {
       setFeedback({
@@ -135,7 +136,7 @@ export function StudentHomePage() {
       await loadBoard(false);
       setFeedback({
         kind: 'success',
-        message: `Withdrawn from ${label}. You can re-register before the deadline if you remain eligible.`,
+        message: `Withdrawn from ${label}.`,
       });
     } catch (err) {
       setFeedback({
@@ -169,7 +170,7 @@ export function StudentHomePage() {
 
         {feedback &&
           (feedback.kind === 'success' ? (
-            <SuccessBanner message={feedback.message} />
+            <SuccessBanner message={feedback.message} onDismiss={() => setFeedback(null)} />
           ) : (
             <ErrorBanner message={feedback.message} />
           ))}
@@ -248,7 +249,12 @@ export function StudentHomePage() {
                         <div className="mt-3 min-w-0 md:mt-0">
                           <p className="text-sm font-semibold text-board">{drive.companyName}</p>
                           <h2 className="mt-0.5 text-2xl font-bold leading-tight text-ink">
-                            {drive.title}
+                            <Link
+                              to={`/drives/${drive.id}`}
+                              className="hover:text-board hover:underline underline-offset-2"
+                            >
+                              {drive.title}
+                            </Link>
                           </h2>
                           <p className="mt-1 text-sm text-slate-muted">{metaParts.join(' · ')}</p>
                         </div>
@@ -270,10 +276,7 @@ export function StudentHomePage() {
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() =>
-                                    void handleWithdraw(
-                                      drive.id,
-                                      `${drive.companyName} — ${drive.title}`,
-                                    )
+                                    void handleWithdraw(drive.id, drive.companyName)
                                   }
                                   className="min-h-[38px] flex-1 rounded-[2px] bg-red px-2.5 py-1 text-sm font-semibold text-paper hover:opacity-90 disabled:opacity-60"
                                 >
@@ -363,7 +366,12 @@ export function StudentHomePage() {
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-board">{app.companyName}</p>
                         <h3 className="mt-0.5 text-2xl font-bold leading-tight text-ink">
-                          {app.driveTitle}
+                          <Link
+                            to={`/drives/${app.driveId}`}
+                            className="hover:text-board hover:underline underline-offset-2"
+                          >
+                            {app.driveTitle}
+                          </Link>
                         </h3>
                         <p className="mt-1 text-sm text-slate-muted">
                           {[

@@ -8,7 +8,11 @@ import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { Phase6PlaceholderPage } from './pages/Phase6PlaceholderPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { StudentDriveDetailPage } from './pages/StudentDriveDetailPage';
 import { StudentHomePage } from './pages/StudentHomePage';
+import { StudentNotificationsPage } from './pages/StudentNotificationsPage';
+import { StudentPrepPage } from './pages/StudentPrepPage';
+import { StudentProfilePage } from './pages/StudentProfilePage';
 
 function ProtectedRoute({
   allowedRoles,
@@ -80,13 +84,18 @@ function AppRoutes() {
         }
       />
       <Route
+        path="/drives/:driveId"
+        element={
+          <ProtectedRoute allowedRoles={['student']}>
+            <StudentDriveDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/prep"
         element={
           <ProtectedRoute allowedRoles={['student']}>
-            <Phase6PlaceholderPage
-              title="Preparation Hub"
-              description="Searchable aptitude, technical, and interview preparation resources will be added in Phase 6."
-            />
+            <StudentPrepPage />
           </ProtectedRoute>
         }
       />
@@ -94,10 +103,7 @@ function AppRoutes() {
         path="/notifications"
         element={
           <ProtectedRoute allowedRoles={['student']}>
-            <Phase6PlaceholderPage
-              title="Alerts"
-              description="Your in-app placement notifications feed will be added in Phase 6."
-            />
+            <StudentNotificationsPage />
           </ProtectedRoute>
         }
       />
@@ -105,10 +111,7 @@ function AppRoutes() {
         path="/profile"
         element={
           <ProtectedRoute allowedRoles={['student']}>
-            <Phase6PlaceholderPage
-              title="Profile & Resume"
-              description="Read-only academic record display and PDF resume upload will be added in Phase 6."
-            />
+            <StudentProfilePage />
           </ProtectedRoute>
         }
       />
