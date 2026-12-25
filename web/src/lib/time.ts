@@ -5,9 +5,12 @@ export interface CountdownDisplay {
   closed: boolean;
 }
 
+const THREE_DAYS_MS = 72 * 3600 * 1000;
+
 /**
- * Formats remaining time until a drive deadline in crisp departure-board units.
- * Marks drives closing within 48 hours as urgent (amber fill with ink text).
+ * Formats remaining time until a drive deadline.
+ * Marks drives closing within 3 days (72 hours) as urgent (amber fill with ink text)
+ * with the plain-language label "Closing soon".
  */
 export function formatTimeLeft(deadlineIso: string, nowMs: number = Date.now()): CountdownDisplay {
   const targetMs = new Date(deadlineIso).getTime();
@@ -15,7 +18,7 @@ export function formatTimeLeft(deadlineIso: string, nowMs: number = Date.now()):
 
   if (!Number.isFinite(targetMs) || diffMs <= 0) {
     return {
-      label: 'CLOSED',
+      label: 'Closed',
       sublabel: 'Registration ended',
       urgent: false,
       closed: true,
@@ -27,12 +30,12 @@ export function formatTimeLeft(deadlineIso: string, nowMs: number = Date.now()):
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
   const minutes = totalMinutes % 60;
-  const urgent = diffMs <= 48 * 3600 * 1000;
+  const urgent = diffMs <= THREE_DAYS_MS;
 
   if (days >= 1) {
     return {
-      label: `${days}D ${String(hours).padStart(2, '0')}H`,
-      sublabel: urgent ? 'Closing soon' : formatShortDate(deadlineIso),
+      label: `${days}d ${String(hours).padStart(2, '0')}h`,
+      sublabel: urgent ? 'Closing soon' : `Closes ${formatShortDate(deadlineIso)}`,
       urgent,
       closed: false,
     };
@@ -40,16 +43,16 @@ export function formatTimeLeft(deadlineIso: string, nowMs: number = Date.now()):
 
   if (hours >= 1) {
     return {
-      label: `${String(hours).padStart(2, '0')}H ${String(minutes).padStart(2, '0')}M`,
-      sublabel: 'Closes today',
+      label: `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`,
+      sublabel: 'Closing soon',
       urgent: true,
       closed: false,
     };
   }
 
   return {
-    label: `${minutes}M LEFT`,
-    sublabel: 'Closing now',
+    label: `${minutes}m left`,
+    sublabel: 'Closing soon',
     urgent: true,
     closed: false,
   };

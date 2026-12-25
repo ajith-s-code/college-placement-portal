@@ -78,7 +78,7 @@ export function RoundProgressLine({ rounds }: RoundProgressLineProps) {
                   {round.name}
                 </span>
                 {round.isFinal && (
-                  <span className="font-board inline-flex items-center rounded-[2px] bg-amber px-1.5 py-0.5 text-[13px] font-bold leading-none text-ink uppercase">
+                  <span className="font-board inline-flex items-center rounded-[2px] bg-amber px-1.5 py-0.5 text-[13px] font-bold leading-none text-ink">
                     Final
                   </span>
                 )}

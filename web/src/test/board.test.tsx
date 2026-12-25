@@ -20,19 +20,28 @@ afterEach(() => {
 });
 
 describe('Departure Board design system primitives', () => {
-  it('StatusFlap only flips when status changes and uses ink text on amber fill', () => {
+  it('StatusFlap uses sentence case, hides split line at rest, and flips only when status changes', async () => {
     const { rerender } = render(<StatusFlap status="open" />);
     const initial = screen.getByTestId('status-flap');
-    expect(initial).toHaveTextContent('OPEN');
+    expect(initial).toHaveTextContent('Open');
     expect(initial).toHaveAttribute('data-flipped', 'false');
+    expect(initial.className).not.toContain('flap-tile');
+    expect(initial.className).not.toContain('flap-animate');
 
     rerender(<StatusFlap status="shortlisted" />);
     const updated = screen.getByTestId('status-flap');
-    expect(updated).toHaveTextContent('SHORTLISTED');
+    expect(updated).toHaveTextContent('Shortlisted');
     expect(updated).toHaveAttribute('data-flipped', 'true');
     expect(updated.className).toContain('flap-animate');
+    expect(updated.className).toContain('flap-tile');
     expect(updated.className).toContain('bg-amber');
     expect(updated.className).toContain('text-ink');
+
+    // Split line disappears once the flip finishes (guaranteed by timeout + animationEnd)
+    fireEvent.animationEnd(updated);
+    await waitFor(() => {
+      expect(screen.getByTestId('status-flap').className).not.toContain('flap-tile');
+    });
   });
 
   it('RoundProgressLine shows round numbers, final flag, and plain outcomes', () => {
@@ -52,11 +61,19 @@ describe('Departure Board design system primitives', () => {
     expect(screen.getByText('Awaiting result')).toBeInTheDocument();
   });
 
-  it('formatTimeLeft flags deadlines within 48 hours as urgent', () => {
+  it('formatTimeLeft flags deadlines within 3 days (72 hours) as Closing soon', () => {
     const now = new Date('2026-12-25T10:00:00Z').getTime();
-    expect(formatTimeLeft('2026-12-26T04:00:00Z', now).urgent).toBe(true);
-    expect(formatTimeLeft('2026-12-30T10:00:00Z', now).urgent).toBe(false);
-    expect(formatTimeLeft('2026-12-24T10:00:00Z', now).closed).toBe(true);
+    const withinThreeDays = formatTimeLeft('2026-12-28T06:00:00Z', now);
+    expect(withinThreeDays.urgent).toBe(true);
+    expect(withinThreeDays.sublabel).toBe('Closing soon');
+
+    const later = formatTimeLeft('2026-12-30T10:00:00Z', now);
+    expect(later.urgent).toBe(false);
+    expect(later.sublabel).not.toBe('Closing soon');
+
+    const closed = formatTimeLeft('2026-12-24T10:00:00Z', now);
+    expect(closed.closed).toBe(true);
+    expect(closed.label).toBe('Closed');
   });
 });
 
@@ -92,9 +109,9 @@ describe('LoginPage', () => {
 });
 
 describe('StudentHomePage departure board', () => {
-  it('renders open drives, closed application progress, and register/withdraw confirmation flow', async () => {
+  it('renders streamlined board without subtitle/count, highlights <3d drives in amber, and uses filled Register vs outlined Re-register', async () => {
     let appStatus: string | null = null;
-    const futureSoon = new Date(Date.now() + 18 * 3600 * 1000).toISOString();
+    const future2d = new Date(Date.now() + 50 * 3600 * 1000).toISOString();
 
     mockFetch(async (url, init) => {
       if (url.includes('/api/auth/me')) {
@@ -124,7 +141,7 @@ describe('StudentHomePage departure board', () => {
                 location: 'Bengaluru',
                 packageDetails: '8.5 LPA',
                 driveDate: '2027-01-20',
-                deadline: futureSoon,
+                deadline: future2d,
                 minCgpa: 7.0,
                 maxArrears: 0,
                 roundCount: 3,
@@ -191,22 +208,41 @@ describe('StudentHomePage departure board', () => {
     await waitFor(() => {
       expect(screen.getByText('Associate Software Engineer')).toBeInTheDocument();
     });
-    expect(screen.getByText('Cloud Operations Associate')).toBeInTheDocument();
+
+    // Removed eyebrow & count badge
+    expect(screen.queryByText(/live campus schedule/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/drives? open/i)).not.toBeInTheDocument();
+
+    // Sentence-case headings & statuses
+    expect(screen.getByRole('heading', { name: 'Open drives' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your applications' })).toBeInTheDocument();
+    expect(screen.getByText('Shortlisted')).toBeInTheDocument();
     expect(screen.getByText(/drive closed/i)).toBeInTheDocument();
-    expect(screen.getByText('SHORTLISTED')).toBeInTheDocument();
 
-    // Register updates status flap to REGISTERED and swaps button to Withdraw
-    fireEvent.click(screen.getByRole('button', { name: /^register$/i }));
+    // Closing within 3 days -> amber fill + "Closing soon"
+    const countdown = screen.getByTestId('countdown-10');
+    expect(countdown).toHaveAttribute('data-urgent', 'true');
+    expect(countdown.className).toContain('bg-amber');
+    expect(countdown).toHaveTextContent('Closing soon');
+
+    // Filled Register button
+    const registerBtn = screen.getByRole('button', { name: 'Register' });
+    expect(registerBtn.className).toContain('bg-board');
+    expect(registerBtn.className).toContain('text-paper');
+
+    fireEvent.click(registerBtn);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^withdraw$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
     });
-    expect(screen.getByText(/registered for zenith softworks/i)).toBeInTheDocument();
 
-    // Withdraw asks for confirmation inline, then updates to Re-register
-    fireEvent.click(screen.getByRole('button', { name: /^withdraw$/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+    // Withdraw confirmation -> outlined Re-register button
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^re-register$/i })).toBeInTheDocument();
+      const reregBtn = screen.getByRole('button', { name: 'Re-register' });
+      expect(reregBtn.className).toContain('border-board');
+      expect(reregBtn.className).toContain('bg-paper');
+      expect(reregBtn.className).toContain('text-board');
     });
   });
 

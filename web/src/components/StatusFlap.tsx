@@ -15,43 +15,43 @@ const STATUS_STYLES: Record<
   { label: string; className: string; darkGroove: boolean }
 > = {
   open: {
-    label: 'OPEN',
+    label: 'Open',
     className: 'bg-board text-paper',
     darkGroove: true,
   },
   registered: {
-    label: 'REGISTERED',
+    label: 'Registered',
     className: 'bg-green text-paper',
     darkGroove: true,
   },
   shortlisted: {
-    label: 'SHORTLISTED',
+    label: 'Shortlisted',
     // Amber is ALWAYS a fill with Ink text, never small text.
     className: 'bg-amber text-ink',
     darkGroove: false,
   },
   selected: {
-    label: 'SELECTED',
+    label: 'Selected',
     className: 'bg-green text-paper',
     darkGroove: true,
   },
   rejected: {
-    label: 'NOT SELECTED',
+    label: 'Not selected',
     className: 'bg-red text-paper',
     darkGroove: true,
   },
   withdrawn: {
-    label: 'WITHDRAWN',
+    label: 'Withdrawn',
     className: 'bg-rule text-ink',
     darkGroove: false,
   },
   closed: {
-    label: 'CLOSED',
+    label: 'Closed',
     className: 'bg-ink text-paper',
     darkGroove: true,
   },
   cancelled: {
-    label: 'CANCELLED',
+    label: 'Cancelled',
     className: 'bg-ink text-paper',
     darkGroove: true,
   },
@@ -65,11 +65,25 @@ export interface StatusFlapProps {
 export function StatusFlap({ status, className = '' }: StatusFlapProps) {
   const prevRef = useRef<BoardStatus>(status);
   const [flipCount, setFlipCount] = useState(0);
+  const [isFlipping, setIsFlipping] = useState(false);
 
   useEffect(() => {
     if (prevRef.current !== status) {
       prevRef.current = status;
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
       setFlipCount((count) => count + 1);
+      if (prefersReducedMotion) {
+        setIsFlipping(false);
+        return;
+      }
+
+      setIsFlipping(true);
+      const timer = window.setTimeout(() => setIsFlipping(false), 450);
+      return () => window.clearTimeout(timer);
     }
   }, [status]);
 
@@ -81,7 +95,10 @@ export function StatusFlap({ status, className = '' }: StatusFlapProps) {
       data-testid="status-flap"
       data-status={status}
       data-flipped={flipCount > 0 ? 'true' : 'false'}
-      className={`font-board flap-tile inline-flex min-w-[7.5rem] items-center justify-center rounded-[2px] px-3 py-1.5 text-[15px] font-bold leading-none tracking-[0.06em] uppercase ${style.className} ${style.darkGroove ? 'flap-tile-dark' : ''} ${flipCount > 0 ? 'flap-animate' : ''} ${className}`}
+      onAnimationEnd={() => setIsFlipping(false)}
+      className={`font-board inline-flex min-w-[7.25rem] items-center justify-center rounded-[2px] px-3 py-1.5 text-[16px] font-bold leading-none tracking-[0.02em] ${style.className} ${
+        isFlipping ? `flap-tile flap-animate ${style.darkGroove ? 'flap-tile-dark' : ''}` : ''
+      } ${className}`}
     >
       {style.label}
     </span>

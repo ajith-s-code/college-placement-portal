@@ -151,32 +151,20 @@ export function StudentHomePage() {
     <AppShell>
       <div className="space-y-8">
         {/* Board Heading */}
-        <div className="flex flex-col gap-3 border-b-2 border-ink pb-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.06em] text-slate-muted">
-              Live Campus Schedule
-            </p>
-            <h1 className="mt-0.5 text-4xl font-extrabold leading-none text-ink uppercase sm:text-5xl">
-              Open Drives
-            </h1>
-          </div>
+        <div className="flex items-end justify-between gap-4 border-b-2 border-ink pb-3">
+          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">
+            Open drives
+          </h1>
 
-          <div className="flex items-center gap-3">
-            {!loading && !error && (
-              <span className="font-board inline-flex items-center rounded-[2px] bg-surface-alt px-3 py-1.5 text-base font-bold text-ink uppercase border border-rule">
-                {openDrives.length} {openDrives.length === 1 ? 'Drive' : 'Drives'} Open
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => void loadBoard(false)}
-              disabled={loading}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              Refresh
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => void loadBoard(false)}
+            disabled={loading}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Refresh
+          </button>
         </div>
 
         {feedback &&
@@ -204,10 +192,10 @@ export function StudentHomePage() {
                 {/* Solid Board Blue Timetable Header */}
                 <div
                   aria-hidden="true"
-                  className="font-board hidden grid-cols-[8.5rem_1fr_8.5rem_9.5rem] items-center gap-4 border-b border-ink bg-board px-4 py-2.5 text-sm font-bold tracking-[0.08em] text-paper uppercase md:grid"
+                  className="font-board hidden grid-cols-[10rem_1fr_8.5rem_9.5rem] items-center gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold tracking-[0.03em] text-paper md:grid"
                 >
-                  <span>Closes In</span>
-                  <span>Company &amp; Role</span>
+                  <span>Closes in</span>
+                  <span>Company &amp; role</span>
                   <span className="text-center">Status</span>
                   <span className="text-right">Action</span>
                 </div>
@@ -222,50 +210,50 @@ export function StudentHomePage() {
                       drive.location,
                       drive.packageDetails,
                       `Drive ${formatDriveDate(drive.driveDate)}`,
-                      drive.roundCount > 0 ? `${drive.roundCount} ${drive.roundCount === 1 ? 'round' : 'rounds'}` : null,
+                      drive.roundCount > 0
+                        ? `${drive.roundCount} ${drive.roundCount === 1 ? 'round' : 'rounds'}`
+                        : null,
                     ].filter(Boolean);
 
                     return (
                       <li
                         key={drive.id}
                         data-testid={`open-drive-${drive.id}`}
-                        className="px-4 py-4 md:grid md:grid-cols-[8.5rem_1fr_8.5rem_9.5rem] md:items-center md:gap-4"
+                        className="px-4 py-4 md:grid md:grid-cols-[10rem_1fr_8.5rem_9.5rem] md:items-center md:gap-4"
                       >
-                        {/* Time Left */}
-                        <div className="flex items-center justify-between gap-3 md:block">
+                        {/* Time Left — most prominent element on the row */}
+                        <div className="flex items-start justify-between gap-3 md:block">
                           <div
-                            className={`inline-flex flex-col rounded-[2px] px-2.5 py-1.5 md:w-full ${
+                            data-testid={`countdown-${drive.id}`}
+                            data-urgent={countdown.urgent ? 'true' : 'false'}
+                            className={`inline-flex flex-col rounded-[2px] px-3 py-2 md:w-full ${
                               countdown.urgent
                                 ? 'bg-amber text-ink'
-                                : 'bg-surface-alt text-ink border border-rule'
+                                : 'border border-rule bg-surface-alt text-ink'
                             }`}
                           >
-                            <span className="font-board text-xl font-extrabold leading-none tracking-[0.04em] uppercase">
+                            <span className="font-board text-3xl font-extrabold leading-none tracking-[0.02em]">
                               {countdown.label}
                             </span>
-                            <span className="mt-0.5 text-xs font-semibold leading-tight text-ink">
+                            <span className="mt-1 text-sm font-semibold leading-tight text-ink">
                               {countdown.sublabel}
                             </span>
                           </div>
-                          <div className="md:hidden">
+                          <div className="pt-1 md:hidden">
                             <StatusFlap status={boardStatus} />
                           </div>
                         </div>
 
                         {/* Company & Role */}
                         <div className="mt-3 min-w-0 md:mt-0">
-                          <p className="text-sm font-bold uppercase tracking-[0.03em] text-board">
-                            {drive.companyName}
-                          </p>
+                          <p className="text-sm font-semibold text-board">{drive.companyName}</p>
                           <h2 className="mt-0.5 text-2xl font-bold leading-tight text-ink">
                             {drive.title}
                           </h2>
-                          <p className="mt-1 text-sm text-slate-muted">
-                            {metaParts.join(' · ')}
-                          </p>
+                          <p className="mt-1 text-sm text-slate-muted">{metaParts.join(' · ')}</p>
                         </div>
 
-                        {/* Status Flap (Desktop) */}
+                        {/* Status Label (Desktop) */}
                         <div className="hidden justify-center md:flex">
                           <StatusFlap status={boardStatus} />
                         </div>
@@ -287,7 +275,7 @@ export function StudentHomePage() {
                                       `${drive.companyName} — ${drive.title}`,
                                     )
                                   }
-                                  className="min-h-[38px] flex-1 rounded-[2px] bg-red px-2.5 py-1 text-xs font-bold text-paper uppercase hover:opacity-90 disabled:opacity-60"
+                                  className="min-h-[38px] flex-1 rounded-[2px] bg-red px-2.5 py-1 text-sm font-semibold text-paper hover:opacity-90 disabled:opacity-60"
                                 >
                                   {isBusy ? 'Saving…' : 'Confirm'}
                                 </button>
@@ -295,7 +283,7 @@ export function StudentHomePage() {
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => setConfirmWithdrawId(null)}
-                                  className="min-h-[38px] flex-1 rounded-[2px] border border-ink bg-paper px-2.5 py-1 text-xs font-bold text-ink uppercase hover:bg-surface-alt"
+                                  className="min-h-[38px] flex-1 rounded-[2px] border border-ink bg-paper px-2.5 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
                                 >
                                   Cancel
                                 </button>
@@ -306,7 +294,7 @@ export function StudentHomePage() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleRegister(drive)}
-                              className="font-board min-h-[44px] w-full rounded-[2px] bg-board px-4 py-2 text-lg font-bold tracking-[0.06em] text-paper uppercase hover:bg-ink disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
+                              className="min-h-[44px] w-full rounded-[2px] bg-board px-4 py-2 text-base font-semibold text-paper hover:bg-ink disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
                             >
                               {isBusy ? 'Saving…' : 'Register'}
                             </button>
@@ -315,7 +303,7 @@ export function StudentHomePage() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleRegister(drive)}
-                              className="font-board min-h-[44px] w-full rounded-[2px] bg-amber px-4 py-2 text-lg font-bold tracking-[0.06em] text-ink uppercase hover:opacity-90 disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
+                              className="min-h-[44px] w-full rounded-[2px] border-2 border-board bg-paper px-4 py-2 text-base font-semibold text-board hover:bg-surface-alt disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
                             >
                               {isBusy ? 'Saving…' : 'Re-register'}
                             </button>
@@ -324,7 +312,7 @@ export function StudentHomePage() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => setConfirmWithdrawId(drive.id)}
-                              className="font-board min-h-[44px] w-full rounded-[2px] border-2 border-ink bg-paper px-4 py-2 text-lg font-bold tracking-[0.06em] text-ink uppercase hover:bg-surface-alt disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
+                              className="min-h-[44px] w-full rounded-[2px] border-2 border-ink bg-paper px-4 py-2 text-base font-semibold text-ink hover:bg-surface-alt disabled:opacity-60 md:w-auto md:min-w-[8.5rem]"
                             >
                               Withdraw
                             </button>
@@ -349,9 +337,9 @@ export function StudentHomePage() {
             <div className="border-b-2 border-ink pb-2">
               <h2
                 id="applications-heading"
-                className="text-3xl font-extrabold leading-none text-ink uppercase sm:text-4xl"
+                className="text-3xl font-extrabold leading-none text-ink sm:text-4xl"
               >
-                Your Applications
+                Your applications
               </h2>
               <p className="mt-1 text-sm text-slate-muted">
                 Track every round of drives you registered for, including drives that have closed.
@@ -373,9 +361,7 @@ export function StudentHomePage() {
                   >
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
-                        <p className="text-sm font-bold uppercase tracking-[0.03em] text-board">
-                          {app.companyName}
-                        </p>
+                        <p className="text-sm font-semibold text-board">{app.companyName}</p>
                         <h3 className="mt-0.5 text-2xl font-bold leading-tight text-ink">
                           {app.driveTitle}
                         </h3>
