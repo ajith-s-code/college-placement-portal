@@ -46,6 +46,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       department_id: number;
       department_code: string;
       department_name: string;
+      department_stream: 'aided' | 'unaided';
     }>(
       `SELECT
          u.id::text AS id,
@@ -58,7 +59,8 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          sp.resume_file_id::text AS resume_file_id,
          d.id AS department_id,
          d.code AS department_code,
-         d.name AS department_name
+         d.name AS department_name,
+         d.stream::text AS department_stream
        FROM users u
        JOIN student_profiles sp ON sp.user_id = u.id
        JOIN departments d ON d.id = u.department_id
@@ -84,6 +86,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           id: p.department_id,
           code: p.department_code,
           name: p.department_name,
+          stream: p.department_stream,
         },
       },
     });

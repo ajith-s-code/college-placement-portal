@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
 import { DepartmentStreamPicker } from '../components/DepartmentStreamPicker';
+import { formatCourseStandalone } from '../lib/courses';
 import { OfficerCompaniesPage } from '../pages/OfficerCompaniesPage';
 import { OfficerDriveDetailPage } from '../pages/OfficerDriveDetailPage';
 import { OfficerResultsPage } from '../pages/OfficerResultsPage';
@@ -307,17 +308,22 @@ describe('Officer screens (Phase 6 part 2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add company' }));
     expect(await screen.findByText('Company added.')).toBeInTheDocument();
 
-    // Officer name container stays hidden below lg so top menu is never crowded
-    const nameEl = screen.getByText('Nandini Rao');
-    expect(nameEl.parentElement?.className).toContain('hidden');
-    expect(nameEl.parentElement?.className).toContain('lg:block');
-    const navLinks = screen.getByRole('navigation', { name: /primary navigation/i }).querySelectorAll('a');
+    // Officer name container stays hidden below xl (1280px) and strictly truncates so it never overlaps Prep
+    const userInfo = screen.getByTestId('header-user-info');
+    expect(userInfo.className).toContain('hidden');
+    expect(userInfo.className).toContain('xl:block');
+    expect(userInfo.className).toContain('min-w-0');
+    expect(userInfo.className).toContain('overflow-hidden');
+    expect(userInfo.className).toContain('max-w-[12rem]');
+    const nav = screen.getByRole('navigation', { name: /primary navigation/i });
+    expect(nav.className).toContain('shrink-0');
+    const navLinks = nav.querySelectorAll('a');
     for (const link of navLinks) {
       expect(link.className).toContain('whitespace-nowrap');
     }
   });
 
-  it('DepartmentStreamPicker groups Aided and Unaided courses with independent Select all controls', () => {
+  it('DepartmentStreamPicker groups Aided and Unaided courses showing only clean course names without codes or stream suffixes', () => {
     function Harness() {
       const [selected, setSelected] = useState<number[]>([]);
       return (
@@ -325,7 +331,7 @@ describe('Officer screens (Phase 6 part 2)', () => {
           <span data-testid="selected-count">{selected.join(',')}</span>
           <DepartmentStreamPicker
             departments={[
-              { id: 1, code: 'A-ENG', name: 'BA English Literature', stream: 'aided' },
+              { id: 1, code: 'A-BIOC', name: 'B.Sc. Biochemistry', stream: 'aided' },
               { id: 2, code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
               { id: 3, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
               { id: 4, code: 'U-BCA', name: 'BCA', stream: 'unaided' },
@@ -340,6 +346,23 @@ describe('Officer screens (Phase 6 part 2)', () => {
     render(<Harness />);
     expect(screen.getByText(/^Aided \(0\/2 selected\)$/i)).toBeInTheDocument();
     expect(screen.getByText(/^Unaided \(0\/2 selected\)$/i)).toBeInTheDocument();
+
+    // Only clean course names shown — no codes in brackets, no "(Aided)"/"(Unaided)" suffixes
+    expect(screen.getByText('B.Sc. Biochemistry')).toBeInTheDocument();
+    expect(screen.getAllByText('B.Sc. Computer Science')).toHaveLength(2);
+    expect(screen.queryByText(/A-CS|U-CS|A-BIOC|U-BCA/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\(Aided\)|\(Unaided\)/i)).not.toBeInTheDocument();
+
+    // Standalone formatting keeps Aided/Unaided visible for CS
+    expect(
+      formatCourseStandalone({ name: 'B.Sc. Computer Science', stream: 'aided' }),
+    ).toBe('B.Sc. Computer Science (Aided)');
+    expect(
+      formatCourseStandalone({ name: 'B.Sc. Computer Science', stream: 'unaided' }),
+    ).toBe('B.Sc. Computer Science (Unaided)');
+    expect(
+      formatCourseStandalone({ name: 'B.Sc. Biochemistry', stream: 'aided' }),
+    ).toBe('B.Sc. Biochemistry');
 
     fireEvent.click(screen.getByRole('button', { name: 'Select all aided' }));
     expect(screen.getByTestId('selected-count')).toHaveTextContent('1,2');

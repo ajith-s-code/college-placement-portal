@@ -1,3 +1,5 @@
+import { formatCourseInGroup } from '../lib/courses';
+
 export interface DepartmentOption {
   id: number;
   code: string;
@@ -49,8 +51,7 @@ function StreamGroup({
           return (
             <label
               key={course.id}
-              title={`${course.code} — ${course.name}`}
-              className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-semibold ${
+              className={`inline-flex min-h-[36px] cursor-pointer items-center rounded-[2px] border px-3 py-1 text-xs font-semibold ${
                 checked
                   ? 'border-board bg-board text-paper'
                   : 'border-ink/30 bg-paper text-ink hover:bg-rule/30'
@@ -62,10 +63,7 @@ function StreamGroup({
                 checked={checked}
                 onChange={() => onToggle(course.id)}
               />
-              <span>{course.name}</span>
-              <span className={checked ? 'text-paper/80' : 'text-slate-muted'}>
-                ({course.code})
-              </span>
+              <span>{formatCourseInGroup(course.name)}</span>
             </label>
           );
         })}

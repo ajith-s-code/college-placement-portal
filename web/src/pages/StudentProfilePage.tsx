@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import { ErrorBanner, LoadingBoard, SuccessBanner } from '../components/FeedbackStates';
+import { formatCourseStandalone } from '../lib/courses';
 import { ApiError, apiRequest } from '../lib/api';
 
 interface StudentProfile {
@@ -19,6 +20,7 @@ interface StudentProfile {
     id: number;
     code: string;
     name: string;
+    stream?: 'aided' | 'unaided';
   };
 }
 
@@ -155,9 +157,9 @@ export function StudentProfilePage() {
                   </dd>
                 </div>
                 <div className="px-4 py-3.5 sm:border-b sm:border-rule sm:px-6">
-                  <dt className="text-xs font-semibold text-slate-muted">Department</dt>
+                  <dt className="text-xs font-semibold text-slate-muted">Course</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
-                    {profile.department.name} ({profile.department.code})
+                    {formatCourseStandalone(profile.department)}
                   </dd>
                 </div>
                 <div className="px-4 py-3.5 sm:border-b sm:border-l sm:border-rule sm:px-6">

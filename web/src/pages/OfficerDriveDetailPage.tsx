@@ -13,6 +13,7 @@ import {
 } from '../components/FeedbackStates';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
+import { formatCourseStandalone } from '../lib/courses';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
 interface DriveDetail {
@@ -306,9 +307,9 @@ export function OfficerDriveDetailPage() {
                       .join(' · ')}
                   </p>
                   <p className="mt-1 text-sm text-ink">
-                    <strong>Departments:</strong>{' '}
+                    <strong>Courses:</strong>{' '}
                     {drive.departments.length > 0
-                      ? drive.departments.map((d) => d.code).join(', ')
+                      ? drive.departments.map((d) => formatCourseStandalone(d)).join(', ')
                       : 'None assigned'}{' '}
                     · <strong>Batches:</strong>{' '}
                     {drive.batchYears.length > 0 ? drive.batchYears.join(', ') : 'None assigned'} ·{' '}
@@ -466,8 +467,8 @@ export function OfficerDriveDetailPage() {
                             Only students in{' '}
                             <strong>
                               {noDepts
-                                ? 'no departments'
-                                : drive.departments.map((d) => d.code).join(', ')}
+                                ? 'no courses'
+                                : drive.departments.map((d) => formatCourseStandalone(d)).join(', ')}
                             </strong>
                             , batch{' '}
                             <strong>{noBatches ? 'none' : drive.batchYears.join(', ')}</strong>,
