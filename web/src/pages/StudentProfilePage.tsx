@@ -1,4 +1,4 @@
-import { Download, FileText, Upload } from 'lucide-react';
+import { Download, FileText, KeyRound, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -121,8 +121,9 @@ export function StudentProfilePage() {
           <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">Profile</h1>
           <Link
             to="/change-password"
-            className="text-sm font-semibold text-board hover:underline underline-offset-2"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 self-start rounded-[2px] border border-ink bg-paper px-3.5 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt sm:self-auto"
           >
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
             Change password
           </Link>
         </div>

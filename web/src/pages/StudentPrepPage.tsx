@@ -192,7 +192,7 @@ export function StudentPrepPage() {
                       <div className="min-w-0">
                         <h2 className="text-lg font-bold leading-snug text-ink">{item.title}</h2>
                         <p className="mt-0.5 text-xs font-semibold text-slate-muted">
-                          {item.isFile ? 'Uploaded file' : 'External link (https)'}
+                          {item.isFile ? 'Uploaded file' : 'Opens another website'}
                         </p>
                       </div>
 
