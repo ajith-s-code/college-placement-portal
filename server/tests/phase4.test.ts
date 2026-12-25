@@ -9,6 +9,7 @@ import type { DbPool } from '../src/db/types.js';
 import { createMailer, type EmailMessage, type Mailer } from '../src/mail/mailer.js';
 import { enqueueDrivePublishedNotifications } from '../src/notifications/enqueue.js';
 import { NotificationWorker } from '../src/notifications/worker.js';
+import { formatIndiaDateTime } from '../src/utils/time.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
 
@@ -476,6 +477,59 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
       ).rows[0]!.count,
     );
     expect(total).toBe(7);
+  });
+
+  it('formats drive deadlines in India time inside saved alerts and queued emails', async () => {
+    expect(formatIndiaDateTime('2027-02-05T11:30:00.000Z')).toBe('5 Feb 2027, 5:00 pm');
+    expect(formatIndiaDateTime('2027-02-05 04:00:00+05:30')).toBe('5 Feb 2027, 4:00 am');
+    expect(formatIndiaDateTime('2027-09-11 18:35:00+00')).toBe('12 Sep 2027, 12:05 am');
+
+    const w = await setupWorld();
+    const off = await w.login('officer@fake.edu');
+    const compId = (
+      await off.agent
+        .post('/api/officer/companies')
+        .set('X-CSRF-Token', off.csrf)
+        .send({ name: 'IST Format Co' })
+    ).body.company.id as string;
+
+    const deadlineUtc = '2027-02-05T11:30:00.000Z'; // 5 Feb 2027, 5:00 pm IST
+    const driveId = (
+      await off.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', off.csrf)
+        .send({
+          companyId: compId,
+          title: 'Analyst',
+          driveDate: '2027-02-20',
+          deadline: deadlineUtc,
+          minCgpa: 6.5,
+          maxArrears: 1,
+          departmentIds: [w.cseId],
+          batchYears: [2026],
+        })
+    ).body.drive.id as string;
+
+    const pubRes = await off.agent
+      .post(`/api/officer/drives/${driveId}/status`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ status: 'published' });
+    expect(pubRes.status).toBe(200);
+    expect(pubRes.body.drive.notifiedStudents).toBeGreaterThan(0);
+
+    const saved = await w.db.query<{ message: string }>(
+      'SELECT message FROM notifications WHERE drive_id = $1 LIMIT 1',
+      [driveId],
+    );
+    expect(saved.rows[0]!.message).toContain('Registration closes on 5 Feb 2027, 5:00 pm.');
+    expect(saved.rows[0]!.message).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+
+    const worker = new NotificationWorker({ db: w.db, mailer: w.mailer, batchSize: 10 });
+    await worker.runOnce();
+    const outbox = w.mailer.getOutbox!();
+    expect(outbox.length).toBeGreaterThan(0);
+    expect(outbox[0]!.text).toContain('Registration closes on 5 Feb 2027, 5:00 pm.');
+    expect(outbox[0]!.text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });
 

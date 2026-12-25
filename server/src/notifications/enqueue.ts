@@ -1,4 +1,5 @@
 import type { DbClient } from '../db/types.js';
+import { formatIndiaDateTime } from '../utils/time.js';
 
 export interface EnqueueNotificationInput {
   userId: string;
@@ -55,7 +56,8 @@ export async function enqueueDrivePublishedNotifications(
 
   const subject = `New drive open: ${drive.company_name} — ${drive.title}`;
   const locationPart = drive.location ? ` Location: ${drive.location}.` : '';
-  const message = `${drive.company_name} is hiring for ${drive.title}.${locationPart} Registration closes on ${drive.deadline}.`;
+  const deadlineLabel = formatIndiaDateTime(drive.deadline);
+  const message = `${drive.company_name} is hiring for ${drive.title}.${locationPart} Registration closes on ${deadlineLabel}.`;
   const eventKey = `drive_published:${driveId}`;
 
   const res = await client.query(

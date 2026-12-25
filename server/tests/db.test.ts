@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 008 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 009 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -55,12 +55,13 @@ describe('migrations', () => {
       '006_drive_details_and_rules.sql',
       '007_notification_worker_lease.sql',
       '008_department_stream.sql',
+      '009_format_notification_timestamps.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(8);
+    expect(second.skipped).toHaveLength(9);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -114,7 +115,52 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(8);
+    expect(result.applied).toHaveLength(9);
+  });
+
+  it('formats already-saved raw timestamps inside notifications.message to India time via migration 009', async () => {
+    const db = await track(await createMigratedTestDb());
+    const deptId = (
+      await db.query<{ id: number }>(
+        "INSERT INTO departments (code, name, stream) VALUES ('TEST', 'Test Course', 'unaided') RETURNING id",
+      )
+    ).rows[0]!.id;
+    const userId = (
+      await db.query<{ id: string }>(
+        `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+         VALUES ('Alert User', 'alert@fake.edu', 'hash', 'student', $1, FALSE, TRUE, now())
+         RETURNING id::text AS id`,
+        [deptId],
+      )
+    ).rows[0]!.id;
+
+    // Seed rows shaped like pre-009 saved alerts
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO notifications (user_id, subject, message, email_status)
+       VALUES
+         ($1, 'S1', 'Closes on 2027-02-05 04:00:00+05:30.', 'sent'),
+         ($1, 'S2', 'Closes on 2027-02-05T11:30:00.000Z.', 'pending'),
+         ($1, 'S3', 'Closes on 2027-09-11 18:35:00+00.', 'sent'),
+         ($1, 'S4', 'Closes on 2027-09-12 06:30:00+00.', 'sent'),
+         ($1, 'S5', 'Status changed from registered to shortlisted.', 'sent')
+       RETURNING id::text AS id`,
+      [userId],
+    );
+    expect(inserted.rows).toHaveLength(5);
+
+    const migSql = await readFile(join(getMigrationsDir(), '009_format_notification_timestamps.sql'), 'utf8');
+    await db.exec!(migSql);
+
+    const after = await db.query<{ subject: string; message: string; email_status: string }>(
+      'SELECT subject, message, email_status::text AS email_status FROM notifications ORDER BY subject ASC',
+    );
+    expect(after.rows).toEqual([
+      { subject: 'S1', message: 'Closes on 5 Feb 2027, 4:00 am.', email_status: 'sent' },
+      { subject: 'S2', message: 'Closes on 5 Feb 2027, 5:00 pm.', email_status: 'pending' },
+      { subject: 'S3', message: 'Closes on 12 Sep 2027, 12:05 am.', email_status: 'sent' },
+      { subject: 'S4', message: 'Closes on 12 Sep 2027, 12:00 pm.', email_status: 'sent' },
+      { subject: 'S5', message: 'Status changed from registered to shortlisted.', email_status: 'sent' },
+    ]);
   });
 
   it('rolls back cleanly if a migration fails midway', async () => {
