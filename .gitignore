@@ -12,7 +12,7 @@ coverage/
 *.tsbuildinfo
 
 # Local runtime storage (uploaded resumes, attachments, prep files)
-storage/
+/storage/
 tmp/
 *.log
 
