@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { getMigrationsDir } from '../src/config/env.js';
 import {
   bootstrapSuperAdmin,
@@ -21,6 +21,21 @@ async function track(db: DbPool): Promise<DbPool> {
 afterEach(async () => {
   while (openDbs.length > 0) {
     const db = openDbs.pop()!;
+    await db.close();
+  }
+});
+
+beforeAll(async () => {
+  const db = await createTestDb();
+  try {
+    const info = await db.query<{ db_name: string; server_version: string }>(
+      'SELECT current_database() AS db_name, version() AS server_version',
+    );
+    const row = info.rows[0]!;
+    console.log(
+      `[test-db] backend=${process.env.TEST_DATABASE_URL ? 'pg' : 'pglite'} database=${row.db_name} version="${row.server_version}"`,
+    );
+  } finally {
     await db.close();
   }
 });
