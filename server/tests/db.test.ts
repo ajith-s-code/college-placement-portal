@@ -657,7 +657,13 @@ describe('bootstrap and fake seed data', () => {
   it('seeds 27 departments and fake campus data idempotently', async () => {
     const db = await track(await createMigratedTestDb());
 
-    const run1 = await seedFakeData(db);
+    const testPasswords = {
+      superAdmin: 'FakeTestSuperAdmin!2026',
+      officer: 'FakeTestOfficer!2026',
+      coordinator: 'FakeTestCoordinator!2026',
+      student: 'FakeTestStudent!2026',
+    };
+    const run1 = await seedFakeData(db, testPasswords);
     expect(run1.departments).toBe(27);
     expect(run1.students).toBe(58); // 2 per dept (54) + 4 showcase students
     expect(run1.companies).toBe(6);
@@ -666,7 +672,7 @@ describe('bootstrap and fake seed data', () => {
     expect(run1.prepMaterials).toBe(6);
 
     // Second run creates zero duplicates
-    const run2 = await seedFakeData(db);
+    const run2 = await seedFakeData(db, testPasswords);
     expect(run2).toEqual(run1);
 
     // Verify closed drive results reflect the exact status rules

@@ -1,15 +1,24 @@
-import { loadDbEnv } from '../config/env.js';
+import { loadDbEnv, loadDevSeedEnv } from '../config/env.js';
 import { createPgPool, seedFakeData } from '../db/index.js';
 
 async function main() {
   const env = loadDbEnv();
-  if (env.NODE_ENV === 'production') {
-    throw new Error('Refusing to run fake seed script when NODE_ENV=production.');
-  }
+  const seedEnv = loadDevSeedEnv();
+
   const db = createPgPool(env.DATABASE_URL);
   try {
-    const summary = await seedFakeData(db);
+    const summary = await seedFakeData(db, {
+      superAdmin: seedEnv.DEV_SUPER_ADMIN_PASSWORD,
+      officer: seedEnv.DEV_OFFICER_PASSWORD,
+      coordinator: seedEnv.DEV_COORDINATOR_PASSWORD,
+      student: seedEnv.DEV_STUDENT_PASSWORD,
+    });
     console.log('Seed complete:', summary);
+    console.log('Demo accounts (development only; passwords read from .env, never printed):');
+    console.log('  Super Admin : superadmin@campus-fake.edu  (DEV_SUPER_ADMIN_PASSWORD)');
+    console.log('  Officer     : officer1@campus-fake.edu    (DEV_OFFICER_PASSWORD)');
+    console.log('  Coordinator : coord.cse@campus-fake.edu   (DEV_COORDINATOR_PASSWORD)');
+    console.log('  Student     : 2026cse101@student-fake.edu (DEV_STUDENT_PASSWORD)');
   } finally {
     await db.close();
   }

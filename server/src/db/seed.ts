@@ -43,8 +43,12 @@ const LAST_NAMES = [
   'Reddy', 'Krishnan', 'Verma', 'Das',
 ];
 
-// Clearly fake development-only password for seeded accounts.
-export const FAKE_SEED_PASSWORD = 'FakeSeed!ChangeMe2026';
+export interface SeedPasswords {
+  superAdmin: string;
+  officer: string;
+  coordinator: string;
+  student: string;
+}
 
 export interface SeedSummary {
   departments: number;
@@ -194,8 +198,16 @@ async function ensureDrive(
   return driveId;
 }
 
-export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
-  const passwordHash = await hashPassword(FAKE_SEED_PASSWORD);
+export async function seedFakeData(
+  db: DbPool,
+  passwords: SeedPasswords,
+): Promise<SeedSummary> {
+  const [superAdminHash, officerHash, coordinatorHash, studentHash] = await Promise.all([
+    hashPassword(passwords.superAdmin),
+    hashPassword(passwords.officer),
+    hashPassword(passwords.coordinator),
+    hashPassword(passwords.student),
+  ]);
 
   return db.withTransaction(async (client) => {
     // 1. Departments (27 campus departments)
@@ -216,7 +228,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
     await ensureUser(client, {
       name: 'Fake Super Admin',
       email: 'superadmin@campus-fake.edu',
-      passwordHash,
+      passwordHash: superAdminHash,
       role: 'super_admin',
       departmentId: null,
       mustChangePassword: false,
@@ -225,7 +237,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
     const officer1Id = await ensureUser(client, {
       name: 'Nandini Rao (Fake Officer)',
       email: 'officer1@campus-fake.edu',
-      passwordHash,
+      passwordHash: officerHash,
       role: 'admin',
       departmentId: null,
       mustChangePassword: false,
@@ -234,7 +246,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
     await ensureUser(client, {
       name: 'Suresh Menon (Fake Officer)',
       email: 'officer2@campus-fake.edu',
-      passwordHash,
+      passwordHash: officerHash,
       role: 'admin',
       departmentId: null,
       mustChangePassword: false,
@@ -246,7 +258,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
       await ensureUser(client, {
         name: `${code} Coordinator (Fake)`,
         email: `coord.${code.toLowerCase()}@campus-fake.edu`,
-        passwordHash,
+        passwordHash: coordinatorHash,
         role: 'coordinator',
         departmentId: deptIdsByCode.get(code)!,
         mustChangePassword: false,
@@ -271,7 +283,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
         const userId = await ensureUser(client, {
           name: `${first} ${last}`,
           email: `${regNo.toLowerCase()}@student-fake.edu`,
-          passwordHash,
+          passwordHash: studentHash,
           role: 'student',
           departmentId: deptId,
           mustChangePassword: false,
@@ -299,7 +311,7 @@ export async function seedFakeData(db: DbPool): Promise<SeedSummary> {
       const userId = await ensureUser(client, {
         name: s.name,
         email: `${s.reg.toLowerCase()}@student-fake.edu`,
-        passwordHash,
+        passwordHash: studentHash,
         role: 'student',
         departmentId: deptIdsByCode.get(s.dept)!,
         mustChangePassword: false,

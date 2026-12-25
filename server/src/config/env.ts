@@ -35,6 +35,28 @@ export const bootstrapAdminEnvSchema = z.object({
     .max(200),
 });
 
+export const devSeedEnvSchema = z.object({
+  NODE_ENV: z.literal('development', {
+    error: 'db:seed with demo passwords is only allowed when NODE_ENV=development.',
+  }),
+  DEV_SUPER_ADMIN_PASSWORD: z
+    .string()
+    .min(12, 'DEV_SUPER_ADMIN_PASSWORD must be at least 12 characters long')
+    .max(200),
+  DEV_OFFICER_PASSWORD: z
+    .string()
+    .min(12, 'DEV_OFFICER_PASSWORD must be at least 12 characters long')
+    .max(200),
+  DEV_COORDINATOR_PASSWORD: z
+    .string()
+    .min(12, 'DEV_COORDINATOR_PASSWORD must be at least 12 characters long')
+    .max(200),
+  DEV_STUDENT_PASSWORD: z
+    .string()
+    .min(12, 'DEV_STUDENT_PASSWORD must be at least 12 characters long')
+    .max(200),
+});
+
 export const serverEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -94,6 +116,10 @@ export function loadDbEnv() {
 
 export function loadBootstrapAdminEnv() {
   return bootstrapAdminEnvSchema.parse(process.env);
+}
+
+export function loadDevSeedEnv() {
+  return devSeedEnvSchema.parse(process.env);
 }
 
 export function loadServerEnv(): ServerEnv {
