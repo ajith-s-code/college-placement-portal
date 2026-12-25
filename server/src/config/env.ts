@@ -64,6 +64,13 @@ export const serverEnvSchema = z.object({
   SMTP_SECURE: booleanString.default(false),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+
+  UPLOAD_DIR: z.string().min(1).default('./storage/uploads'),
+  MAX_RESUME_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
+  MAX_ATTACHMENT_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
+  MAX_PREP_FILE_BYTES: z.coerce.number().int().positive().default(15 * 1024 * 1024),
+  MAX_CSV_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
+  MAX_CSV_ROWS: z.coerce.number().int().positive().default(2000),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

@@ -12,7 +12,13 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRateLimiters, type RateLimitConfig } from './middleware/rateLimit.js';
 import { createAccessRouter } from './routes/access.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createCoordinatorRouter } from './routes/coordinator.js';
+import { createFilesRouter } from './routes/files.js';
 import { createHealthRouter } from './routes/health.js';
+import { createOfficerRouter } from './routes/officer.js';
+import { createStudentRouter } from './routes/student.js';
+import { createSuperAdminRouter } from './routes/superAdmin.js';
+import { LocalDiskStorage, type FileStorage } from './storage/index.js';
 
 export interface CreateAppOptions {
   db: DbPool;
@@ -26,6 +32,7 @@ export interface CreateAppOptions {
     | 'CSRF_COOKIE_NAME'
     | 'MAX_FAILED_LOGINS'
     | 'LOCKOUT_MINUTES'
+    | 'AUTH_TOKEN_EXPIRY_HOURS'
     | 'PASSWORD_RESET_EXPIRY_MINUTES'
     | 'TURNSTILE_ENABLED'
     | 'TURNSTILE_SECRET_KEY'
@@ -36,8 +43,15 @@ export interface CreateAppOptions {
     | 'SMTP_SECURE'
     | 'SMTP_USER'
     | 'SMTP_PASS'
+    | 'UPLOAD_DIR'
+    | 'MAX_RESUME_BYTES'
+    | 'MAX_ATTACHMENT_BYTES'
+    | 'MAX_PREP_FILE_BYTES'
+    | 'MAX_CSV_BYTES'
+    | 'MAX_CSV_ROWS'
   >;
   mailer?: Mailer;
+  storage?: FileStorage;
   verifyTurnstile?: TurnstileVerifier;
   rateLimits?: RateLimitConfig;
 }
@@ -77,6 +91,7 @@ export function createApp(options: CreateAppOptions): Express {
         pass: env.SMTP_PASS,
       },
     });
+  const storage = options.storage ?? new LocalDiskStorage(env.UPLOAD_DIR);
   const verifyTurnstile =
     options.verifyTurnstile ??
     createTurnstileVerifier({
@@ -111,6 +126,38 @@ export function createApp(options: CreateAppOptions): Express {
     }),
   );
   app.use('/api/access', createAccessRouter());
+  app.use(
+    '/api/super-admin',
+    createSuperAdminRouter({
+      db,
+      mailer,
+      appBaseUrl: env.APP_BASE_URL,
+      authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
+    }),
+  );
+  app.use(
+    '/api/officer',
+    createOfficerRouter({
+      db,
+      storage,
+      mailer,
+      appBaseUrl: env.APP_BASE_URL,
+      authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
+      maxAttachmentBytes: env.MAX_ATTACHMENT_BYTES,
+      maxCsvBytes: env.MAX_CSV_BYTES,
+      maxCsvRows: env.MAX_CSV_ROWS,
+    }),
+  );
+  app.use('/api/coordinator', createCoordinatorRouter({ db }));
+  app.use(
+    '/api/student',
+    createStudentRouter({
+      db,
+      storage,
+      maxResumeBytes: env.MAX_RESUME_BYTES,
+    }),
+  );
+  app.use('/api/files', createFilesRouter({ db, storage }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

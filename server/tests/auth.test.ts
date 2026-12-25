@@ -17,6 +17,7 @@ const TEST_ENV: CreateAppOptions['env'] = {
   CSRF_COOKIE_NAME: 'placement_csrf',
   MAX_FAILED_LOGINS: 3,
   LOCKOUT_MINUTES: 15,
+  AUTH_TOKEN_EXPIRY_HOURS: 24,
   PASSWORD_RESET_EXPIRY_MINUTES: 60,
   TURNSTILE_ENABLED: true,
   TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
@@ -24,6 +25,12 @@ const TEST_ENV: CreateAppOptions['env'] = {
   EMAIL_FROM: 'Placement Test <noreply@example.edu>',
   SMTP_PORT: 587,
   SMTP_SECURE: false,
+  UPLOAD_DIR: './storage/test-uploads',
+  MAX_RESUME_BYTES: 5 * 1024 * 1024,
+  MAX_ATTACHMENT_BYTES: 10 * 1024 * 1024,
+  MAX_PREP_FILE_BYTES: 15 * 1024 * 1024,
+  MAX_CSV_BYTES: 5 * 1024 * 1024,
+  MAX_CSV_ROWS: 2000,
 };
 
 const openDbs: DbPool[] = [];

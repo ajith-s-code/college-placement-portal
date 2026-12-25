@@ -1,0 +1,801 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createApp, type CreateAppOptions } from '../src/app.js';
+import { hashPassword } from '../src/auth/crypto.js';
+import type { DbPool } from '../src/db/types.js';
+import { createMailer } from '../src/mail/mailer.js';
+import { LocalDiskStorage } from '../src/storage/index.js';
+import { createMigratedTestDb } from './helpers/testDb.js';
+
+const FAKE_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8');
+const FAKE_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+const openDbs: DbPool[] = [];
+const tempDirs: string[] = [];
+
+async function setupWorld(overrides?: {
+  maxResumeBytes?: number;
+  maxAttachmentBytes?: number;
+  maxCsvBytes?: number;
+  maxCsvRows?: number;
+}) {
+  const db = await createMigratedTestDb();
+  openDbs.push(db);
+
+  const uploadDir = await mkdtemp(join(tmpdir(), 'placement-uploads-'));
+  tempDirs.push(uploadDir);
+
+  const storage = new LocalDiskStorage(uploadDir);
+  const mailer = createMailer({ mode: 'memory', from: 'Placement Test <noreply@example.edu>' });
+
+  const env: CreateAppOptions['env'] = {
+    APP_BASE_URL: 'http://localhost:5173',
+    TRUST_PROXY: false,
+    SESSION_COOKIE_NAME: 'placement_session',
+    SESSION_COOKIE_SECURE: false,
+    SESSION_TTL_HOURS: 24,
+    CSRF_COOKIE_NAME: 'placement_csrf',
+    MAX_FAILED_LOGINS: 5,
+    LOCKOUT_MINUTES: 15,
+    AUTH_TOKEN_EXPIRY_HOURS: 24,
+    PASSWORD_RESET_EXPIRY_MINUTES: 60,
+    TURNSTILE_ENABLED: true,
+    TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+    EMAIL_MODE: 'memory',
+    EMAIL_FROM: 'Placement Test <noreply@example.edu>',
+    SMTP_PORT: 587,
+    SMTP_SECURE: false,
+    UPLOAD_DIR: uploadDir,
+    MAX_RESUME_BYTES: overrides?.maxResumeBytes ?? 1024 * 1024,
+    MAX_ATTACHMENT_BYTES: overrides?.maxAttachmentBytes ?? 1024 * 1024,
+    MAX_PREP_FILE_BYTES: 1024 * 1024,
+    MAX_CSV_BYTES: overrides?.maxCsvBytes ?? 1024 * 1024,
+    MAX_CSV_ROWS: overrides?.maxCsvRows ?? 50,
+  };
+
+  const app = createApp({
+    db,
+    env,
+    storage,
+    mailer,
+    verifyTurnstile: async () => ({ success: true }),
+    rateLimits: { loginMax: 100, resetMax: 100, tokenMax: 100, apiMax: 1000 },
+  });
+
+  const cseId = (
+    await db.query<{ id: number }>(
+      "INSERT INTO departments (code, name) VALUES ('CSE', 'Computer Science') RETURNING id",
+    )
+  ).rows[0]!.id;
+  const itId = (
+    await db.query<{ id: number }>(
+      "INSERT INTO departments (code, name) VALUES ('IT', 'Information Technology') RETURNING id",
+    )
+  ).rows[0]!.id;
+
+  const password = 'ValidFakePassword!2026';
+  const passwordHash = await hashPassword(password);
+
+  const mkUser = async (opts: {
+    name: string;
+    email: string;
+    role: 'super_admin' | 'admin' | 'coordinator' | 'student';
+    departmentId: number | null;
+  }) => {
+    const res = await db.query<{ id: string }>(
+      `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+       VALUES ($1, $2, $3, $4::user_role, $5, FALSE, TRUE, now())
+       RETURNING id::text AS id`,
+      [opts.name, opts.email, passwordHash, opts.role, opts.departmentId],
+    );
+    return res.rows[0]!.id;
+  };
+
+  const mkStudent = async (opts: {
+    name: string;
+    email: string;
+    deptId: number;
+    regNo: string;
+    batchYear: number;
+    cgpa: number;
+    arrears: number;
+  }) => {
+    const id = await mkUser({
+      name: opts.name,
+      email: opts.email,
+      role: 'student',
+      departmentId: opts.deptId,
+    });
+    await db.query(
+      `INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [id, opts.regNo, opts.batchYear, opts.cgpa, opts.arrears],
+    );
+    return id;
+  };
+
+  const superAdminId = await mkUser({
+    name: 'SA',
+    email: 'sa@fake.edu',
+    role: 'super_admin',
+    departmentId: null,
+  });
+  const officerId = await mkUser({
+    name: 'Officer',
+    email: 'officer@fake.edu',
+    role: 'admin',
+    departmentId: null,
+  });
+  const coordCseId = await mkUser({
+    name: 'CSE Coord',
+    email: 'coord.cse@fake.edu',
+    role: 'coordinator',
+    departmentId: cseId,
+  });
+  const coordItId = await mkUser({
+    name: 'IT Coord',
+    email: 'coord.it@fake.edu',
+    role: 'coordinator',
+    departmentId: itId,
+  });
+
+  const stuCse1Id = await mkStudent({
+    name: 'Ananya',
+    email: 'ananya@fake.edu',
+    deptId: cseId,
+    regNo: '2026CSE001',
+    batchYear: 2026,
+    cgpa: 8.8,
+    arrears: 0,
+  });
+  const stuCse2Id = await mkStudent({
+    name: 'Rohan',
+    email: 'rohan@fake.edu',
+    deptId: cseId,
+    regNo: '2026CSE002',
+    batchYear: 2026,
+    cgpa: 6.2,
+    arrears: 1,
+  });
+  const stuIt1Id = await mkStudent({
+    name: 'Vikram',
+    email: 'vikram@fake.edu',
+    deptId: itId,
+    regNo: '2026IT001',
+    batchYear: 2026,
+    cgpa: 8.5,
+    arrears: 0,
+  });
+
+  const login = async (email: string) => {
+    const agent = request.agent(app);
+    const res = await agent
+      .post('/api/auth/login')
+      .send({ email, password, turnstileToken: 'ok' });
+    expect(res.status).toBe(200);
+    return { agent, csrf: res.body.csrfToken as string };
+  };
+
+  return {
+    db,
+    app,
+    storage,
+    mailer,
+    uploadDir,
+    cseId,
+    itId,
+    superAdminId,
+    officerId,
+    coordCseId,
+    coordItId,
+    stuCse1Id,
+    stuCse2Id,
+    stuIt1Id,
+    login,
+  };
+}
+
+beforeAll(async () => {
+  const db = await createMigratedTestDb();
+  try {
+    const info = await db.query<{ db_name: string; server_version: string }>(
+      'SELECT current_database() AS db_name, version() AS server_version',
+    );
+    console.log(
+      `[api-test-db] backend=${process.env.TEST_DATABASE_URL ? 'pg' : 'pglite'} database=${info.rows[0]!.db_name} version="${info.rows[0]!.server_version}"`,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+afterEach(async () => {
+  while (openDbs.length > 0) {
+    await openDbs.pop()!.close();
+  }
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('Super Admin API & access guards', () => {
+  it('manages departments, staff, activation links, session revocation on deactivate, and audit logs', async () => {
+    const w = await setupWorld();
+    const sa = await w.login('sa@fake.edu');
+    const off = await w.login('officer@fake.edu');
+    const coord = await w.login('coord.cse@fake.edu');
+    const stu = await w.login('ananya@fake.edu');
+
+    // Non-super-admin refused on every super-admin route
+    for (const s of [off, coord, stu]) {
+      expect((await s.agent.get('/api/super-admin/departments')).status).toBe(403);
+      expect((await s.agent.get('/api/super-admin/staff')).status).toBe(403);
+      expect((await s.agent.get('/api/super-admin/audit-logs')).status).toBe(403);
+    }
+
+    // CSRF enforced on state-changing super-admin route
+    expect(
+      (await sa.agent.post('/api/super-admin/departments').send({ code: 'ECE', name: 'Electronics' })).status,
+    ).toBe(403);
+
+    // Create & update department
+    const deptCreate = await sa.agent
+      .post('/api/super-admin/departments')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ code: 'ece', name: 'Electronics' });
+    expect(deptCreate.status).toBe(201);
+    const eceId = deptCreate.body.department.id as number;
+    expect(deptCreate.body.department.code).toBe('ECE');
+
+    // Duplicate department -> 409
+    expect(
+      (
+        await sa.agent
+          .post('/api/super-admin/departments')
+          .set('X-CSRF-Token', sa.csrf)
+          .send({ code: 'ECE', name: 'Other Name' })
+      ).status,
+    ).toBe(409);
+
+    // Create coordinator for ECE -> succeeds & sends activation email
+    const coordCreate = await sa.agent
+      .post('/api/super-admin/staff')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ name: 'ECE Coord', email: 'coord.ece@fake.edu', role: 'coordinator', departmentId: eceId });
+    expect(coordCreate.status).toBe(201);
+    expect(w.mailer.getOutbox!()).toHaveLength(1);
+    const eceCoordId = coordCreate.body.staff.id as string;
+
+    // Second active coordinator for ECE -> 409
+    expect(
+      (
+        await sa.agent
+          .post('/api/super-admin/staff')
+          .set('X-CSRF-Token', sa.csrf)
+          .send({ name: 'ECE Coord 2', email: 'coord2.ece@fake.edu', role: 'coordinator', departmentId: eceId })
+      ).status,
+    ).toBe(409);
+
+    // Resend activation works while active & unactivated
+    expect(
+      (
+        await sa.agent
+          .post(`/api/super-admin/staff/${eceCoordId}/resend-activation`)
+          .set('X-CSRF-Token', sa.csrf)
+      ).status,
+    ).toBe(200);
+    expect(w.mailer.getOutbox!()).toHaveLength(2);
+
+    // Deactivating an active officer immediately revokes their session
+    const deactivate = await sa.agent
+      .patch(`/api/super-admin/staff/${w.officerId}`)
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ isActive: false });
+    expect(deactivate.status).toBe(200);
+    expect((await off.agent.get('/api/officer/drives')).status).toBe(401);
+
+    // Audit log records changes & supports pagination
+    const logs = await sa.agent.get('/api/super-admin/audit-logs?page=1&limit=2');
+    expect(logs.status).toBe(200);
+    expect(logs.body.items).toHaveLength(2);
+    expect(logs.body.pagination.total).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => {
+  it('manages companies, drives, rounds (single highest final), and enforces role boundaries', async () => {
+    const w = await setupWorld();
+    const sa = await w.login('sa@fake.edu');
+    const off = await w.login('officer@fake.edu');
+    const coord = await w.login('coord.cse@fake.edu');
+    const stu = await w.login('ananya@fake.edu');
+
+    // Only officer can use /api/officer/*
+    for (const s of [sa, coord, stu]) {
+      expect((await s.agent.get('/api/officer/companies')).status).toBe(403);
+      expect((await s.agent.get('/api/officer/drives')).status).toBe(403);
+    }
+
+    // Company rejects http:// website
+    expect(
+      (
+        await off.agent
+          .post('/api/officer/companies')
+          .set('X-CSRF-Token', off.csrf)
+          .send({ name: 'Bad URL Co', website: 'http://example.com' })
+      ).status,
+    ).toBe(400);
+
+    const compRes = await off.agent
+      .post('/api/officer/companies')
+      .set('X-CSRF-Token', off.csrf)
+      .send({ name: 'Zenith Fake', website: 'https://zenith.example' });
+    expect(compRes.status).toBe(201);
+    const companyId = compRes.body.company.id as string;
+
+    const futureDeadline = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+    const driveRes = await off.agent
+      .post('/api/officer/drives')
+      .set('X-CSRF-Token', off.csrf)
+      .send({
+        companyId,
+        title: 'Backend Engineer',
+        location: 'Bengaluru',
+        packageDetails: '9 LPA',
+        driveDate: '2027-02-15',
+        deadline: futureDeadline,
+        minCgpa: 7.0,
+        maxArrears: 0,
+        departmentIds: [],
+        batchYears: [],
+        rounds: [
+          { roundNo: 1, name: 'Online Test', isFinal: false },
+          { roundNo: 2, name: 'Final Interview', isFinal: true },
+        ],
+      });
+    expect(driveRes.status).toBe(201);
+    const driveId = driveRes.body.drive.id as string;
+
+    // Cannot publish without dept and batch
+    expect(
+      (
+        await off.agent
+          .post(`/api/officer/drives/${driveId}/status`)
+          .set('X-CSRF-Token', off.csrf)
+          .send({ status: 'published' })
+      ).status,
+    ).toBe(400);
+
+    // Assign dept & batch, then publish
+    expect(
+      (
+        await off.agent
+          .patch(`/api/officer/drives/${driveId}`)
+          .set('X-CSRF-Token', off.csrf)
+          .send({ departmentIds: [w.cseId, w.itId], batchYears: [2026] })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await off.agent
+          .post(`/api/officer/drives/${driveId}/status`)
+          .set('X-CSRF-Token', off.csrf)
+          .send({ status: 'published' })
+      ).status,
+    ).toBe(200);
+
+    // Reject non-highest final round
+    expect(
+      (
+        await off.agent
+          .put(`/api/officer/drives/${driveId}/rounds`)
+          .set('X-CSRF-Token', off.csrf)
+          .send({
+            rounds: [
+              { roundNo: 1, name: 'Test', isFinal: true },
+              { roundNo: 2, name: 'HR', isFinal: false },
+            ],
+          })
+      ).status,
+    ).toBe(400);
+
+    // Move final round from round 2 to round 3 atomically
+    const moved = await off.agent
+      .put(`/api/officer/drives/${driveId}/rounds`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({
+        rounds: [
+          { roundNo: 1, name: 'Test', isFinal: false },
+          { roundNo: 2, name: 'Tech', isFinal: false },
+          { roundNo: 3, name: 'HR Final', isFinal: true },
+        ],
+      });
+    expect(moved.status).toBe(200);
+    expect(moved.body.rounds[2].isFinal).toBe(true);
+  });
+
+  it('previews CSV errors without saving, blocks staff collisions, enforces all-or-nothing, and imports valid CSV', async () => {
+    const w = await setupWorld({ maxCsvRows: 3, maxCsvBytes: 2048 });
+    const off = await w.login('officer@fake.edu');
+
+    // Invalid CSV: duplicate reg no, duplicate email, existing staff email, unknown dept
+    const badCsv = Buffer.from(
+      [
+        'name,email,register_no,department_code,batch_year,cgpa,arrears',
+        'Staff Collision,officer@fake.edu,2026CSE901,CSE,2026,8.0,0',
+        'Dup One,dup@fake.edu,2026CSE902,NOPE,2026,11.0,0',
+        'Dup Two,dup@fake.edu,2026CSE902,CSE,2026,8.0,0',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const preview = await off.agent
+      .post('/api/officer/students/import/preview')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', badCsv, { filename: 'students.csv', contentType: 'text/csv' });
+    expect(preview.status).toBe(200);
+    expect(preview.body.canConfirm).toBe(false);
+    expect(preview.body.errors.length).toBeGreaterThanOrEqual(4);
+    expect(
+      preview.body.errors.some((e: { message: string }) => /staff account/i.test(e.message)),
+    ).toBe(true);
+
+    // Confirm on bad CSV aborts all-or-nothing (zero rows inserted, staff untouched)
+    const confirmBad = await off.agent
+      .post('/api/officer/students/import/confirm')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', badCsv, { filename: 'students.csv', contentType: 'text/csv' });
+    expect(confirmBad.status).toBe(400);
+    const staffCheck = await w.db.query<{ role: string }>(
+      "SELECT role::text AS role FROM users WHERE lower(email) = 'officer@fake.edu'",
+    );
+    expect(staffCheck.rows[0]!.role).toBe('admin');
+
+    // Exceed max row limit -> 400
+    const tooManyRows = Buffer.from(
+      [
+        'name,email,register_no,department_code,batch_year,cgpa,arrears',
+        'S1,s1@fake.edu,2026CSE801,CSE,2026,8.0,0',
+        'S2,s2@fake.edu,2026CSE802,CSE,2026,8.0,0',
+        'S3,s3@fake.edu,2026CSE803,CSE,2026,8.0,0',
+        'S4,s4@fake.edu,2026CSE804,CSE,2026,8.0,0',
+      ].join('\n'),
+      'utf8',
+    );
+    expect(
+      (
+        await off.agent
+          .post('/api/officer/students/import/preview')
+          .set('X-CSRF-Token', off.csrf)
+          .attach('file', tooManyRows, { filename: 'many.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(400);
+
+    // Valid CSV: preview writes nothing, confirm saves all & sends activation links
+    const goodCsv = Buffer.from(
+      [
+        'name,email,register_no,department_code,batch_year,cgpa,arrears',
+        'New One,new1@fake.edu,2026CSE701,CSE,2026,8.4,0',
+        'New Two,new2@fake.edu,2026IT701,IT,2026,7.9,1',
+      ].join('\n'),
+      'utf8',
+    );
+    const goodPreview = await off.agent
+      .post('/api/officer/students/import/preview')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', goodCsv, { filename: 'good.csv', contentType: 'text/csv' });
+    expect(goodPreview.status).toBe(200);
+    expect(goodPreview.body.canConfirm).toBe(true);
+    expect(goodPreview.body.validCount).toBe(2);
+
+    const beforeConfirm = await w.db.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM student_profiles WHERE register_no IN ('2026CSE701', '2026IT701')",
+    );
+    expect(Number(beforeConfirm.rows[0]!.count)).toBe(0);
+
+    const goodConfirm = await off.agent
+      .post('/api/officer/students/import/confirm')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', goodCsv, { filename: 'good.csv', contentType: 'text/csv' });
+    expect(goodConfirm.status).toBe(201);
+    expect(goodConfirm.body.importedCount).toBe(2);
+    expect(w.mailer.getOutbox!()).toHaveLength(2);
+
+    // Reject oversized CSV and disguised binary
+    expect(
+      (
+        await off.agent
+          .post('/api/officer/students/import/preview')
+          .set('X-CSRF-Token', off.csrf)
+          .attach('file', Buffer.alloc(4096, 'a'), { filename: 'big.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(413);
+    expect(
+      (
+        await off.agent
+          .post('/api/officer/students/import/preview')
+          .set('X-CSRF-Token', off.csrf)
+          .attach('file', FAKE_PDF, { filename: 'fake.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(400);
+  });
+});
+
+describe('Coordinator isolation, Student rules, and private File Storage', () => {
+  it('enforces student read-only academic fields, open/applied drives, withdraw & re-register, and coordinator isolation', async () => {
+    const w = await setupWorld();
+    const off = await w.login('officer@fake.edu');
+    const coordCse = await w.login('coord.cse@fake.edu');
+    const coordIt = await w.login('coord.it@fake.edu');
+    const stuCse1 = await w.login('ananya@fake.edu'); // 8.8, 0 arrears (eligible)
+    const stuCse2 = await w.login('rohan@fake.edu');  // 6.2, 1 arrear (ineligible)
+
+    // Student cannot edit CGPA, arrears, batch, or department
+    for (const payload of [
+      { cgpa: 10 },
+      { arrears: 0 },
+      { batchYear: 2027 },
+      { departmentId: w.itId },
+    ]) {
+      const bad = await stuCse2.agent
+        .patch('/api/student/profile')
+        .set('X-CSRF-Token', stuCse2.csrf)
+        .send(payload);
+      expect(bad.status).toBe(400);
+    }
+
+    // Create shared CSE+IT drive and an IT-only drive
+    const compId = (
+      await off.agent
+        .post('/api/officer/companies')
+        .set('X-CSRF-Token', off.csrf)
+        .send({ name: 'Alpha Fake' })
+    ).body.company.id as string;
+
+    const soonDeadline = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
+    const laterDeadline = new Date(Date.now() + 10 * 24 * 3600 * 1000).toISOString();
+
+    const sharedDriveId = (
+      await off.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', off.csrf)
+        .send({
+          companyId: compId,
+          title: 'Shared Drive',
+          driveDate: '2027-02-20',
+          deadline: laterDeadline,
+          minCgpa: 7.0,
+          maxArrears: 0,
+          departmentIds: [w.cseId, w.itId],
+          batchYears: [2026],
+          rounds: [{ roundNo: 1, name: 'Test', isFinal: true }],
+        })
+    ).body.drive.id as string;
+
+    const itOnlyDriveId = (
+      await off.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', off.csrf)
+        .send({
+          companyId: compId,
+          title: 'IT Only Drive',
+          driveDate: '2027-02-18',
+          deadline: soonDeadline,
+          minCgpa: 7.0,
+          maxArrears: 0,
+          departmentIds: [w.itId],
+          batchYears: [2026],
+          rounds: [{ roundNo: 1, name: 'Test', isFinal: true }],
+        })
+    ).body.drive.id as string;
+
+    for (const id of [sharedDriveId, itOnlyDriveId]) {
+      await off.agent
+        .post(`/api/officer/drives/${id}/status`)
+        .set('X-CSRF-Token', off.csrf)
+        .send({ status: 'published' });
+    }
+
+    // Eligible student sees shared drive (not IT-only drive); ineligible student sees none
+    const openCse1 = await stuCse1.agent.get('/api/student/drives/open');
+    expect(openCse1.body.items.map((d: { id: string }) => d.id)).toEqual([sharedDriveId]);
+    const openCse2 = await stuCse2.agent.get('/api/student/drives/open');
+    expect(openCse2.body.items).toEqual([]);
+
+    // Student cannot view IT-only drive detail
+    expect((await stuCse1.agent.get(`/api/student/drives/${itOnlyDriveId}`)).status).toBe(403);
+
+    // Ineligible student cannot register
+    expect(
+      (
+        await stuCse2.agent
+          .post(`/api/student/drives/${sharedDriveId}/register`)
+          .set('X-CSRF-Token', stuCse2.csrf)
+      ).status,
+    ).toBe(403);
+
+    // Eligible student registers, duplicate fails, withdraws, re-registers same row
+    const reg1 = await stuCse1.agent
+      .post(`/api/student/drives/${sharedDriveId}/register`)
+      .set('X-CSRF-Token', stuCse1.csrf);
+    expect(reg1.status).toBe(201);
+    const appId = reg1.body.application.id as string;
+
+    expect(
+      (
+        await stuCse1.agent
+          .post(`/api/student/drives/${sharedDriveId}/register`)
+          .set('X-CSRF-Token', stuCse1.csrf)
+      ).status,
+    ).toBe(409);
+
+    expect(
+      (
+        await stuCse1.agent
+          .post(`/api/student/drives/${sharedDriveId}/withdraw`)
+          .set('X-CSRF-Token', stuCse1.csrf)
+      ).status,
+    ).toBe(200);
+
+    const rereg = await stuCse1.agent
+      .post(`/api/student/drives/${sharedDriveId}/register`)
+      .set('X-CSRF-Token', stuCse1.csrf);
+    expect(rereg.status).toBe(200);
+    expect(rereg.body.application.id).toBe(appId);
+    expect(rereg.body.application.reregistered).toBe(true);
+
+    // While drive is still published, IT coordinator sees eligible-but-not-registered IT student ONLY
+    const itNotReg = await coordIt.agent.get(`/api/coordinator/drives/${sharedDriveId}/eligible-not-registered`);
+    expect(itNotReg.status).toBe(200);
+    expect(itNotReg.body.items.map((r: { registerNo: string }) => r.registerNo)).toEqual(['2026IT001']);
+
+    // Close the drive -> student STILL sees it under /applications!
+    await off.agent
+      .post(`/api/officer/drives/${sharedDriveId}/status`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ status: 'closed' });
+    const myApps = await stuCse1.agent.get('/api/student/applications');
+    expect(myApps.body.items.map((a: { driveId: string }) => a.driveId)).toEqual([sharedDriveId]);
+    expect(myApps.body.items[0].driveStatus).toBe('closed');
+    // And cannot withdraw after closed
+    expect(
+      (
+        await stuCse1.agent
+          .post(`/api/student/drives/${sharedDriveId}/withdraw`)
+          .set('X-CSRF-Token', stuCse1.csrf)
+      ).status,
+    ).toBe(400);
+
+    // Coordinator isolation:
+    // CSE coordinator sees ONLY CSE students on shared drive, refused on IT-only drive & IT student
+    const cseRegs = await coordCse.agent.get(`/api/coordinator/drives/${sharedDriveId}/registrations`);
+    expect(cseRegs.status).toBe(200);
+    expect(cseRegs.body.items.map((r: { registerNo: string }) => r.registerNo)).toEqual(['2026CSE001']);
+
+    // After drive closes, eligible_drives excludes closed drives so follow-up list is empty
+    const itNotRegClosed = await coordIt.agent.get(`/api/coordinator/drives/${sharedDriveId}/eligible-not-registered`);
+    expect(itNotRegClosed.status).toBe(200);
+    expect(itNotRegClosed.body.items).toEqual([]);
+
+    expect((await coordCse.agent.get(`/api/coordinator/drives/${itOnlyDriveId}/registrations`)).status).toBe(403);
+    expect((await coordCse.agent.get(`/api/coordinator/students/${w.stuIt1Id}`)).status).toBe(403);
+
+    // Own-dept student detail omits resumeFileId
+    const ownStu = await coordCse.agent.get(`/api/coordinator/students/${w.stuCse1Id}`);
+    expect(ownStu.status).toBe(200);
+    expect(ownStu.body.student.resumeFileId).toBeUndefined();
+
+    // Coordinator write attempt refused
+    expect(
+      (
+        await coordCse.agent
+          .post('/api/coordinator/anything')
+          .set('X-CSRF-Token', coordCse.csrf)
+      ).status,
+    ).toBe(403);
+  });
+
+  it('validates file magic bytes/sizes, blocks path traversal, and enforces download permissions', async () => {
+    const w = await setupWorld({ maxResumeBytes: 1024 });
+    const sa = await w.login('sa@fake.edu');
+    const off = await w.login('officer@fake.edu');
+    const coordCse = await w.login('coord.cse@fake.edu');
+    const coordIt = await w.login('coord.it@fake.edu');
+    const stuCse1 = await w.login('ananya@fake.edu');
+    const stuCse2 = await w.login('rohan@fake.edu');
+
+    // Storage module blocks path traversal & non-UUID keys
+    await expect(w.storage.put('../escape', Buffer.from('x'))).rejects.toThrow();
+    await expect(w.storage.getStream('foo/bar')).rejects.toThrow();
+    await expect(w.storage.delete('resume.pdf')).rejects.toThrow();
+
+    // Fake PDF (PNG bytes renamed .pdf) rejected
+    expect(
+      (
+        await stuCse1.agent
+          .post('/api/student/profile/resume')
+          .set('X-CSRF-Token', stuCse1.csrf)
+          .attach('file', FAKE_PNG, { filename: 'fake.pdf', contentType: 'application/pdf' })
+      ).status,
+    ).toBe(400);
+
+    // Oversized PDF rejected (413)
+    expect(
+      (
+        await stuCse1.agent
+          .post('/api/student/profile/resume')
+          .set('X-CSRF-Token', stuCse1.csrf)
+          .attach('file', Buffer.concat([FAKE_PDF, Buffer.alloc(2048)]), {
+            filename: 'big.pdf',
+            contentType: 'application/pdf',
+          })
+      ).status,
+    ).toBe(413);
+
+    // Valid PDF upload succeeds
+    const uploadRes = await stuCse1.agent
+      .post('/api/student/profile/resume')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .attach('file', FAKE_PDF, { filename: '../my_resume.pdf', contentType: 'application/pdf' });
+    expect(uploadRes.status).toBe(200);
+    const resumeFileId = uploadRes.body.resume.fileId as string;
+
+    // Resume visibility: owner student & officer ALLOWED; other student, coordinator, super_admin REFUSED
+    const ownerDl = await stuCse1.agent.get(`/api/files/${resumeFileId}`);
+    expect(ownerDl.status).toBe(200);
+    expect(ownerDl.headers['x-content-type-options']).toBe('nosniff');
+    expect(ownerDl.headers['content-disposition']).toContain('my_resume.pdf');
+
+    expect((await off.agent.get(`/api/files/${resumeFileId}`)).status).toBe(200);
+    expect((await stuCse2.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
+    expect((await coordCse.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
+    expect((await sa.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
+    expect((await request(w.app).get(`/api/files/${resumeFileId}`)).status).toBe(401);
+
+    // Drive attachment visibility: officer, targeted-dept coordinator, eligible student ALLOWED; others REFUSED
+    const compId = (
+      await off.agent
+        .post('/api/officer/companies')
+        .set('X-CSRF-Token', off.csrf)
+        .send({ name: 'Attach Co' })
+    ).body.company.id as string;
+
+    const cseDriveId = (
+      await off.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', off.csrf)
+        .send({
+          companyId: compId,
+          title: 'CSE Drive',
+          driveDate: '2027-03-01',
+          deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+          minCgpa: 7.0,
+          maxArrears: 0,
+          departmentIds: [w.cseId],
+          batchYears: [2026],
+        })
+    ).body.drive.id as string;
+
+    await off.agent
+      .post(`/api/officer/drives/${cseDriveId}/status`)
+      .set('X-CSRF-Token', off.csrf)
+      .send({ status: 'published' });
+
+    const attRes = await off.agent
+      .post(`/api/officer/drives/${cseDriveId}/attachments`)
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', FAKE_PDF, { filename: 'jd.pdf', contentType: 'application/pdf' });
+    expect(attRes.status).toBe(201);
+    const attFileId = attRes.body.attachment.fileId as string;
+
+    expect((await off.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
+    expect((await coordCse.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
+    expect((await coordIt.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
+    expect((await stuCse1.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
+    expect((await stuCse2.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
+    expect((await sa.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
+  });
+});

@@ -1,0 +1,120 @@
+import { Router } from 'express';
+import type { DbPool } from '../db/types.js';
+import { requirePasswordChanged } from '../middleware/auth.js';
+import { AppError } from '../middleware/errorHandler.js';
+import type { FileStorage } from '../storage/types.js';
+import { sanitizeOriginalFilename } from '../storage/validate.js';
+import { parseUuid } from '../utils/validation.js';
+
+export interface FilesRouterDeps {
+  db: DbPool;
+  storage: FileStorage;
+}
+
+export function createFilesRouter(deps: FilesRouterDeps): Router {
+  const router = Router();
+
+  router.get('/:id', requirePasswordChanged, async (req, res) => {
+    const fileId = parseUuid(req.params.id, 'file ID');
+    const authUser = req.auth!.user;
+
+    const fileRes = await deps.db.query<{
+      id: string;
+      storage_key: string;
+      original_name: string;
+      mime_type: string;
+      size_bytes: string;
+      purpose: 'student_resume' | 'drive_attachment' | 'prep_material';
+      owner_id: string;
+      drive_id: string | null;
+    }>(
+      `SELECT
+         id::text AS id,
+         storage_key,
+         original_name,
+         mime_type,
+         size_bytes::text AS size_bytes,
+         purpose::text AS purpose,
+         owner_id::text AS owner_id,
+         drive_id::text AS drive_id
+       FROM stored_files
+       WHERE id = $1`,
+      [fileId],
+    );
+
+    const file = fileRes.rows[0];
+    if (!file) {
+      throw new AppError(404, 'File not found.');
+    }
+
+    // Strict server-side visibility checks per file purpose.
+    if (file.purpose === 'student_resume') {
+      const isOwnerStudent = authUser.role === 'student' && authUser.id === file.owner_id;
+      const isOfficer = authUser.role === 'admin';
+      if (!isOwnerStudent && !isOfficer) {
+        throw new AppError(403, 'You do not have permission to download this resume.');
+      }
+    } else if (file.purpose === 'drive_attachment') {
+      if (!file.drive_id) {
+        throw new AppError(403, 'You do not have permission to download this attachment.');
+      }
+      if (authUser.role === 'admin') {
+        // Officers can download any drive attachment.
+      } else if (authUser.role === 'coordinator') {
+        const deptCheck = await deps.db.query(
+          `SELECT 1 FROM drive_departments
+           WHERE drive_id = $1 AND department_id = $2`,
+          [file.drive_id, authUser.departmentId],
+        );
+        if (!deptCheck.rows[0]) {
+          throw new AppError(403, 'You do not have permission to download this attachment.');
+        }
+      } else if (authUser.role === 'student') {
+        const studentCheck = await deps.db.query(
+          `SELECT 1
+           WHERE EXISTS (
+             SELECT 1 FROM eligible_drives e WHERE e.drive_id = $1 AND e.student_id = $2
+           )
+           OR EXISTS (
+             SELECT 1 FROM applications a WHERE a.drive_id = $1 AND a.student_id = $2
+           )`,
+          [file.drive_id, authUser.id],
+        );
+        if (!studentCheck.rows[0]) {
+          throw new AppError(403, 'You do not have permission to download this attachment.');
+        }
+      } else {
+        throw new AppError(403, 'You do not have permission to download this attachment.');
+      }
+    } else if (file.purpose === 'prep_material') {
+      // Any authenticated portal user with an active session & changed password may download.
+    } else {
+      throw new AppError(403, 'You do not have permission to download this file.');
+    }
+
+    const exists = await deps.storage.exists(file.storage_key);
+    if (!exists) {
+      throw new AppError(404, 'File is currently unavailable.');
+    }
+
+    const stream = await deps.storage.getStream(file.storage_key);
+    const safeName = sanitizeOriginalFilename(file.original_name);
+
+    res.setHeader('Content-Type', file.mime_type);
+    res.setHeader('Content-Length', file.size_bytes);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Failed to read file.' });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
+  });
+
+  return router;
+}

@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 
 export class AppError extends Error {
@@ -41,6 +42,16 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
         message: issue.message,
       })),
     });
+    return;
+  }
+
+  // Multer upload limits/errors
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'Uploaded file exceeds the maximum allowed size.' });
+      return;
+    }
+    res.status(400).json({ error: 'Invalid file upload.' });
     return;
   }
 
