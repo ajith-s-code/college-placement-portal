@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
@@ -24,10 +24,17 @@ interface DriveDetail {
   minCgpa: number;
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
+  matchingStudentCount?: number;
   departments: Array<{ id: number; code: string; name: string }>;
   batchYears: number[];
   rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
   attachments: Array<{ id: string; fileName: string; fileId: string | null; downloadUrl: string }>;
+}
+
+interface DepartmentOption {
+  id: number;
+  code: string;
+  name: string;
 }
 
 interface ApplicantRow {
@@ -50,16 +57,32 @@ interface EditableRound {
   isFinal: boolean;
 }
 
+function toDatetimeLocalValue(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function OfficerDriveDetailPage() {
   const { driveId } = useParams<{ driveId: string }>();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [drive, setDrive] = useState<DriveDetail | null>(null);
+  const [allDepartments, setAllDepartments] = useState<DepartmentOption[]>([]);
   const [applicants, setApplicants] = useState<ApplicantRow[]>([]);
   const [rounds, setRounds] = useState<EditableRound[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  // Edit eligibility state
+  const [showEdit, setShowEdit] = useState(false);
+  const [editDeptIds, setEditDeptIds] = useState<number[]>([]);
+  const [editBatchesText, setEditBatchesText] = useState('');
+  const [editMinCgpa, setEditMinCgpa] = useState('0');
+  const [editMaxArrears, setEditMaxArrears] = useState('');
+  const [editDeadlineLocal, setEditDeadlineLocal] = useState('');
 
   const [confirmStatus, setConfirmStatus] = useState<'published' | 'closed' | 'cancelled' | null>(
     null,
@@ -73,13 +96,21 @@ export function OfficerDriveDetailPage() {
     if (showLoader) setLoading(true);
     setError(null);
     try {
-      const [driveRes, appRes] = await Promise.all([
+      const [driveRes, appRes, deptRes] = await Promise.all([
         apiRequest<{ drive: DriveDetail }>(`/api/officer/drives/${driveId}`),
         apiRequest<{ items: ApplicantRow[] }>(`/api/officer/drives/${driveId}/applications?limit=50`),
+        apiRequest<{ items: DepartmentOption[] }>('/api/officer/departments'),
       ]);
-      setDrive(driveRes.drive);
+      const d = driveRes.drive;
+      setDrive(d);
+      setAllDepartments(deptRes.items);
+      setEditDeptIds(d.departments.map((dep) => dep.id));
+      setEditBatchesText(d.batchYears.join(', '));
+      setEditMinCgpa(String(d.minCgpa));
+      setEditMaxArrears(d.maxArrears === null ? '' : String(d.maxArrears));
+      setEditDeadlineLocal(toDatetimeLocalValue(d.deadline));
       setRounds(
-        driveRes.drive.rounds.map((r) => ({
+        d.rounds.map((r) => ({
           roundNo: r.roundNo,
           name: r.name,
           isFinal: r.isFinal,
@@ -96,6 +127,39 @@ export function OfficerDriveDetailPage() {
   useEffect(() => {
     void loadDrive(true);
   }, [loadDrive]);
+
+  const handleSaveEligibility = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+
+    const parsedBatches = editBatchesText
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 2000 && n <= 2100);
+
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          departmentIds: editDeptIds,
+          batchYears: parsedBatches,
+          minCgpa: Number(editMinCgpa),
+          maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
+          deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
+        }),
+      });
+      setShowEdit(false);
+      await loadDrive(false);
+      setSuccess('Eligibility updated.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update eligibility.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleChangeStatus = async (nextStatus: 'published' | 'closed' | 'cancelled') => {
     if (!drive) return;
@@ -194,6 +258,11 @@ export function OfficerDriveDetailPage() {
     }
   };
 
+  const deadlinePassed = drive ? new Date(drive.deadline).getTime() < Date.now() : false;
+  const noDepts = drive ? drive.departments.length === 0 : false;
+  const noBatches = drive ? drive.batchYears.length === 0 : false;
+  const zeroMatches = drive?.matchingStudentCount === 0;
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -212,7 +281,7 @@ export function OfficerDriveDetailPage() {
 
         {!loading && drive && (
           <div className="space-y-6">
-            {/* Header & Status Controls with Confirmation */}
+            {/* Header & Status Controls with Pre-Publish Warning */}
             <section className="border border-ink bg-paper px-4 py-5 sm:px-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -240,9 +309,21 @@ export function OfficerDriveDetailPage() {
                     <strong>CGPA:</strong> {drive.minCgpa.toFixed(2)}+ ·{' '}
                     <strong>Max arrears:</strong> {drive.maxArrears ?? 'No limit'}
                   </p>
+                  {drive.matchingStudentCount !== undefined && (
+                    <p className="mt-1 text-sm font-semibold text-ink">
+                      Currently eligible students: {drive.matchingStudentCount}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEdit((v) => !v)}
+                    className="min-h-[42px] rounded-[2px] border border-ink bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-alt"
+                  >
+                    {showEdit ? 'Close edit' : 'Edit eligibility'}
+                  </button>
                   {drive.status === 'draft' && (
                     <button
                       type="button"
@@ -273,21 +354,187 @@ export function OfficerDriveDetailPage() {
                 </div>
               </div>
 
+              {showEdit && (
+                <form
+                  onSubmit={(e) => void handleSaveEligibility(e)}
+                  className="mt-5 space-y-4 border-t border-rule pt-4"
+                >
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label htmlFor="edit-batches" className="block text-sm font-semibold text-ink">
+                        Batch years (comma-separated)
+                      </label>
+                      <input
+                        id="edit-batches"
+                        type="text"
+                        value={editBatchesText}
+                        onChange={(e) => setEditBatchesText(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-cgpa" className="block text-sm font-semibold text-ink">
+                        Minimum CGPA
+                      </label>
+                      <input
+                        id="edit-cgpa"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="10"
+                        value={editMinCgpa}
+                        onChange={(e) => setEditMinCgpa(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-arrears" className="block text-sm font-semibold text-ink">
+                        Max arrears (blank = no limit)
+                      </label>
+                      <input
+                        id="edit-arrears"
+                        type="number"
+                        min="0"
+                        value={editMaxArrears}
+                        onChange={(e) => setEditMaxArrears(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-deadline" className="block text-sm font-semibold text-ink">
+                        Deadline
+                      </label>
+                      <input
+                        id="edit-deadline"
+                        type="datetime-local"
+                        value={editDeadlineLocal}
+                        onChange={(e) => setEditDeadlineLocal(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-sm font-semibold text-ink">
+                      Eligible departments ({editDeptIds.length} selected)
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {allDepartments.map((dept) => {
+                        const checked = editDeptIds.includes(dept.id);
+                        return (
+                          <label
+                            key={dept.id}
+                            className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-xs font-semibold ${
+                              checked
+                                ? 'border-board bg-board text-paper'
+                                : 'border-rule bg-surface-alt text-ink'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              checked={checked}
+                              onChange={() =>
+                                setEditDeptIds((prev) =>
+                                  prev.includes(dept.id)
+                                    ? prev.filter((id) => id !== dept.id)
+                                    : [...prev, dept.id],
+                                )
+                              }
+                            />
+                            {dept.code}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="min-h-[40px] rounded-[2px] bg-board px-4 py-1.5 text-sm font-semibold text-paper disabled:opacity-60"
+                    >
+                      {busy ? 'Saving…' : 'Save eligibility'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowEdit(false)}
+                      className="min-h-[40px] rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {confirmStatus && (
-                <div className="mt-4 flex flex-col gap-3 border border-amber bg-surface-alt px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm font-semibold text-ink">
-                    {confirmStatus === 'published'
-                      ? `Publish ${drive.companyName} — ${drive.title}? Eligible students (${drive.departments.map((d) => d.code).join(', ') || 'none'}, batch ${drive.batchYears.join(', ') || 'none'}) will be notified.`
-                      : `Change drive status to ${confirmStatus}?`}
-                  </p>
-                  <div className="flex shrink-0 gap-2">
+                <div
+                  role="alert"
+                  className="mt-4 space-y-3 border-2 border-amber bg-surface-alt px-4 py-4"
+                >
+                  {confirmStatus === 'published' ? (
+                    <>
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle
+                          className="mt-0.5 h-5 w-5 shrink-0 text-ink"
+                          aria-hidden="true"
+                        />
+                        <div className="space-y-1.5 text-sm text-ink">
+                          <p className="font-bold">
+                            Check who will see {drive.companyName} — {drive.title} before
+                            publishing:
+                          </p>
+                          <p>
+                            Only students in{' '}
+                            <strong>
+                              {noDepts
+                                ? 'no departments'
+                                : drive.departments.map((d) => d.code).join(', ')}
+                            </strong>
+                            , batch{' '}
+                            <strong>{noBatches ? 'none' : drive.batchYears.join(', ')}</strong>,
+                            CGPA <strong>{drive.minCgpa.toFixed(2)}+</strong>, and max arrears{' '}
+                            <strong>{drive.maxArrears ?? 'no limit'}</strong> will see this drive
+                            and be notified. Students in other departments will not see it.
+                          </p>
+                          {drive.matchingStudentCount !== undefined && (
+                            <p className="font-semibold">
+                              Matching active students: {drive.matchingStudentCount}
+                            </p>
+                          )}
+                          {(noDepts || noBatches || deadlinePassed || zeroMatches) && (
+                            <p className="font-bold text-red">
+                              Warning:{' '}
+                              {[
+                                noDepts ? 'No departments are selected.' : null,
+                                noBatches ? 'No batch years are selected.' : null,
+                                deadlinePassed ? 'The deadline has already passed.' : null,
+                                zeroMatches ? '0 active students currently match these rules.' : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-sm font-semibold text-ink">
+                      Change drive status to {confirmStatus}?
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleChangeStatus(confirmStatus)}
                       className="min-h-[38px] rounded-[2px] bg-board px-3.5 py-1.5 text-sm font-semibold text-paper disabled:opacity-60"
                     >
-                      {busy ? 'Saving…' : `Confirm ${confirmStatus === 'published' ? 'publish' : confirmStatus}`}
+                      {busy
+                        ? 'Saving…'
+                        : `Confirm ${confirmStatus === 'published' ? 'publish' : confirmStatus}`}
                     </button>
                     <button
                       type="button"

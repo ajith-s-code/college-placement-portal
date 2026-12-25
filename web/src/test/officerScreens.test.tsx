@@ -45,6 +45,14 @@ describe('Officer screens (Phase 6 part 2)', () => {
       const auth = mockOfficerAuth(url);
       if (auth) return auth;
 
+      if (url.endsWith('/api/officer/departments')) {
+        return jsonRes({
+          items: [
+            { id: 1, code: 'CSE', name: 'Computer Science' },
+            { id: 2, code: 'MECH', name: 'Mechanical' },
+          ],
+        });
+      }
       if (url.endsWith('/api/officer/drives/10') && (!init?.method || init.method === 'GET')) {
         return jsonRes({
           drive: {
@@ -60,7 +68,8 @@ describe('Officer screens (Phase 6 part 2)', () => {
             minCgpa: 7.0,
             maxArrears: 0,
             status,
-            departments: [{ id: 1, code: 'CSE', name: 'Computer Science' }],
+            matchingStudentCount: 0,
+            departments: [{ id: 2, code: 'MECH', name: 'Mechanical' }],
             batchYears: [2026],
             rounds: [{ id: '1', roundNo: 1, name: 'Test', isFinal: true }],
             attachments: [],
@@ -91,7 +100,8 @@ describe('Officer screens (Phase 6 part 2)', () => {
     const publishBtn = await screen.findByRole('button', { name: 'Publish drive' });
     fireEvent.click(publishBtn);
     expect(publishCalls).toBe(0);
-    expect(screen.getByText(/will be notified/i)).toBeInTheDocument();
+    expect(screen.getByText(/students in other departments will not see it/i)).toBeInTheDocument();
+    expect(screen.getByText(/0 active students currently match/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
     expect(await screen.findByText(/drive published/i)).toBeInTheDocument();

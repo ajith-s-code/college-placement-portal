@@ -400,7 +400,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       throw new AppError(404, 'Drive not found.');
     }
 
-    const [deptsRes, batchesRes, roundsRes, attachmentsRes] = await Promise.all([
+    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes] = await Promise.all([
       deps.db.query<{ id: number; code: string; name: string }>(
         `SELECT dep.id, dep.code, dep.name
          FROM drive_departments dd
@@ -427,6 +427,18 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          ORDER BY id ASC`,
         [driveId],
       ),
+      deps.db.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+         FROM drives dr
+         JOIN drive_departments dd ON dd.drive_id = dr.id
+         JOIN users u ON u.department_id = dd.department_id AND u.role = 'student' AND u.is_active
+         JOIN student_profiles s ON s.user_id = u.id
+         JOIN drive_batches b ON b.drive_id = dr.id AND b.batch_year = s.batch_year
+         WHERE dr.id = $1
+           AND s.cgpa >= dr.min_cgpa
+           AND (dr.max_arrears IS NULL OR s.arrears <= dr.max_arrears)`,
+        [driveId],
+      ),
     ]);
 
     res.status(200).json({
@@ -444,6 +456,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         minCgpa: Number(d.min_cgpa),
         maxArrears: d.max_arrears,
         status: d.status,
+        matchingStudentCount: Number(matchRes.rows[0]!.count),
         departments: deptsRes.rows,
         batchYears: batchesRes.rows.map((b) => b.batch_year),
         rounds: roundsRes.rows.map((r) => ({
