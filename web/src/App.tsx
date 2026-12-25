@@ -3,7 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, getHomePathForRole, useAuth, type UserRole } from './auth/AuthContext';
 import { LoadingBoard } from './components/FeedbackStates';
 import { ActivateAccountPage } from './pages/ActivateAccountPage';
+import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
+import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
+import { AdminStaffPage } from './pages/AdminStaffPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
+import { CoordinatorDashboardPage } from './pages/CoordinatorDashboardPage';
+import { CoordinatorDriveDetailPage } from './pages/CoordinatorDriveDetailPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { OfficerCompaniesPage } from './pages/OfficerCompaniesPage';
@@ -12,7 +17,6 @@ import { OfficerDrivesPage } from './pages/OfficerDrivesPage';
 import { OfficerPrepPage } from './pages/OfficerPrepPage';
 import { OfficerResultsPage } from './pages/OfficerResultsPage';
 import { OfficerStudentsPage } from './pages/OfficerStudentsPage';
-import { Phase6PlaceholderPage } from './pages/Phase6PlaceholderPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { StudentDriveDetailPage } from './pages/StudentDriveDetailPage';
 import { StudentHomePage } from './pages/StudentHomePage';
@@ -171,25 +175,46 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      {/* Coordinator workspace (read-only, own course only) */}
       <Route
         path="/coordinator"
         element={
           <ProtectedRoute allowedRoles={['coordinator']}>
-            <Phase6PlaceholderPage
-              title="Department Follow-up"
-              description="Your read-only department follow-up list, registrations, and results will be added in Phase 6."
-            />
+            <CoordinatorDashboardPage />
           </ProtectedRoute>
         }
       />
       <Route
+        path="/coordinator/drives/:driveId"
+        element={
+          <ProtectedRoute allowedRoles={['coordinator']}>
+            <CoordinatorDriveDetailPage />
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Super Admin workspace */}
+      <Route
         path="/admin"
         element={
           <ProtectedRoute allowedRoles={['super_admin']}>
-            <Phase6PlaceholderPage
-              title="Super Admin Console"
-              description="Departments, officers, coordinators, and audit log management will be added in Phase 6."
-            />
+            <AdminDepartmentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/staff"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminStaffPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/activity"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminAuditLogPage />
           </ProtectedRoute>
         }
       />

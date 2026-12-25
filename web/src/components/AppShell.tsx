@@ -5,6 +5,7 @@ import {
   Building2,
   ClipboardCheck,
   Compass,
+  History,
   LogOut,
   User,
   Users,
@@ -35,6 +36,16 @@ const OFFICER_NAV: NavItem[] = [
   { to: '/officer/prep', label: 'Prep', icon: BookOpen },
 ];
 
+const COORDINATOR_NAV: NavItem[] = [
+  { to: '/coordinator', label: 'Drives', icon: Briefcase, end: true },
+];
+
+const ADMIN_NAV: NavItem[] = [
+  { to: '/admin', label: 'Departments', icon: Building2, end: true },
+  { to: '/admin/staff', label: 'Staff', icon: Users },
+  { to: '/admin/activity', label: 'Activity log', icon: History },
+];
+
 const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
   admin: 'Placement Officer',
@@ -52,9 +63,30 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   const navItems =
-    user?.role === 'student' ? STUDENT_NAV : user?.role === 'admin' ? OFFICER_NAV : [];
-  const navAriaLabel = user?.role === 'admin' ? 'Officer navigation' : 'Student navigation';
-  const gridColsClass = navItems.length === 5 ? 'grid-cols-5' : 'grid-cols-4';
+    user?.role === 'student'
+      ? STUDENT_NAV
+      : user?.role === 'admin'
+        ? OFFICER_NAV
+        : user?.role === 'coordinator'
+          ? COORDINATOR_NAV
+          : user?.role === 'super_admin'
+            ? ADMIN_NAV
+            : [];
+  const navAriaLabel =
+    user?.role === 'admin'
+      ? 'Officer navigation'
+      : user?.role === 'coordinator'
+        ? 'Coordinator navigation'
+        : user?.role === 'super_admin'
+          ? 'Admin navigation'
+          : 'Student navigation';
+  const showMobileBottomNav = navItems.length > 1;
+  const gridColsClass =
+    navItems.length === 5
+      ? 'grid-cols-5'
+      : navItems.length === 3
+        ? 'grid-cols-3'
+        : 'grid-cols-4';
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">
@@ -136,13 +168,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="main-content"
         className={`mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 ${
-          navItems.length > 0 ? 'pb-24 md:pb-10' : 'pb-10'
+          showMobileBottomNav ? 'pb-24 md:pb-10' : 'pb-10'
         }`}
       >
         {children}
       </main>
 
-      {navItems.length > 0 && (
+      {showMobileBottomNav && (
         <nav
           aria-label={navAriaLabel}
           className="fixed right-0 bottom-0 left-0 z-30 border-t-2 border-ink bg-paper md:hidden"

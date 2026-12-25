@@ -233,6 +233,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       department_id: number | null;
       department_code: string | null;
       department_name: string | null;
+      department_stream: 'aided' | 'unaided' | null;
       is_active: boolean;
       activated_at: string | null;
       created_at: string;
@@ -245,6 +246,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
          u.department_id,
          d.code AS department_code,
          d.name AS department_name,
+         d.stream::text AS department_stream,
          u.is_active,
          u.activated_at::text AS activated_at,
          u.created_at::text AS created_at
@@ -266,6 +268,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           departmentId: r.department_id,
           departmentCode: r.department_code,
           departmentName: r.department_name,
+          departmentStream: r.department_stream,
           isActive: r.is_active,
           activatedAt: r.activated_at,
           createdAt: r.created_at,

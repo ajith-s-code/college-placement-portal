@@ -41,6 +41,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
     const summaryRes = await deps.db.query<{
       department_code: string;
       department_name: string;
+      department_stream: 'aided' | 'unaided';
       total_students: string;
       open_drives: string;
       registered_count: string;
@@ -49,6 +50,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       `SELECT
          d.code AS department_code,
          d.name AS department_name,
+         d.stream::text AS department_stream,
          (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active) AS total_students,
          (
            SELECT count(*)::text
@@ -79,6 +81,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
         id: deptId,
         code: row.department_code,
         name: row.department_name,
+        stream: row.department_stream,
       },
       totalStudents: Number(row.total_students),
       openDrives: Number(row.open_drives),
