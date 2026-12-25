@@ -125,11 +125,17 @@ export function loadDevSeedEnv() {
 export function loadServerEnv(): ServerEnv {
   const env = serverEnvSchema.parse(process.env);
   if (env.NODE_ENV === 'production') {
+    if (!env.APP_BASE_URL.startsWith('https://')) {
+      throw new Error('APP_BASE_URL must use https:// in production.');
+    }
     if (!env.SESSION_COOKIE_SECURE) {
       throw new Error('SESSION_COOKIE_SECURE must be true in production.');
     }
     if (env.EMAIL_MODE !== 'smtp') {
       throw new Error('EMAIL_MODE must be smtp in production.');
+    }
+    if (!env.SMTP_HOST?.trim()) {
+      throw new Error('SMTP_HOST is required in production.');
     }
     if (!env.TURNSTILE_ENABLED || env.TURNSTILE_SECRET_KEY.startsWith('1x00000000')) {
       throw new Error('Production must enable Turnstile with a real secret key.');

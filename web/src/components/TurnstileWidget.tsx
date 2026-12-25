@@ -33,11 +33,17 @@ export function TurnstileWidget({ onToken, resetSignal = 0 }: TurnstileWidgetPro
   const [loadError, setLoadError] = useState(false);
 
   // Public site key only — never a secret key.
-  const siteKey =
-    (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined)?.trim() ||
-    DEFAULT_TEST_SITE_KEY;
+  const configuredSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined)?.trim();
+  const isProdMisconfigured =
+    import.meta.env.PROD &&
+    (!configuredSiteKey || configuredSiteKey.startsWith('1x00000000'));
+  const siteKey = configuredSiteKey || DEFAULT_TEST_SITE_KEY;
 
   useEffect(() => {
+    if (isProdMisconfigured) {
+      onToken('');
+      return;
+    }
     let cancelled = false;
 
     const renderWidget = () => {
@@ -90,7 +96,7 @@ export function TurnstileWidget({ onToken, resetSignal = 0 }: TurnstileWidgetPro
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, onToken]);
+  }, [isProdMisconfigured, siteKey, onToken]);
 
   useEffect(() => {
     if (resetSignal > 0 && widgetIdRef.current && window.turnstile) {
@@ -98,6 +104,14 @@ export function TurnstileWidget({ onToken, resetSignal = 0 }: TurnstileWidgetPro
       onToken('');
     }
   }, [resetSignal, onToken]);
+
+  if (isProdMisconfigured) {
+    return (
+      <p role="alert" className="text-sm font-semibold text-red">
+        Verification is not configured for this environment. Please contact the placement office.
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-2">
