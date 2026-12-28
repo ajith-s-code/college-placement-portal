@@ -38,6 +38,7 @@ const OFFICER_NAV: NavItem[] = [
 
 const COORDINATOR_NAV: NavItem[] = [
   { to: '/coordinator', label: 'Drives', icon: Briefcase, end: true },
+  { to: '/coordinator/students', label: 'Students', icon: Users },
 ];
 
 const ADMIN_NAV: NavItem[] = [
@@ -86,7 +87,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? 'grid-cols-5'
       : navItems.length === 3
         ? 'grid-cols-3'
-        : 'grid-cols-4';
+        : navItems.length === 2
+          ? 'grid-cols-2'
+          : 'grid-cols-4';
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">

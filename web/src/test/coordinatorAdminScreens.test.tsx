@@ -7,6 +7,7 @@ import { AdminDepartmentsPage } from '../pages/AdminDepartmentsPage';
 import { AdminStaffPage } from '../pages/AdminStaffPage';
 import { CoordinatorDashboardPage } from '../pages/CoordinatorDashboardPage';
 import { CoordinatorDriveDetailPage } from '../pages/CoordinatorDriveDetailPage';
+import { CoordinatorStudentsPage } from '../pages/CoordinatorStudentsPage';
 
 function jsonRes(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -208,6 +209,126 @@ describe('Coordinator screens (Phase 6 part 3)', () => {
     expect(screen.getByText('Cleared')).toBeInTheDocument();
     expect(screen.getByText(/R2: Interview \(Final\)/)).toBeInTheDocument();
     expect(screen.getByText('Pending')).toBeInTheDocument();
+  });
+
+  it('CoordinatorStudentsPage shows account statuses in India time, selections, filters, search, and read-only view', async () => {
+    const requestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const auth = mockAuth('coordinator')(url);
+      if (auth) return auth;
+
+      if (url.endsWith('/api/coordinator/overview')) {
+        return jsonRes({
+          department: {
+            id: 11,
+            code: 'U-CS',
+            name: 'B.Sc. Computer Science',
+            stream: 'unaided',
+          },
+          totalStudents: 3,
+          openDrives: 1,
+          activeRegistrations: 2,
+          selections: 1,
+        });
+      }
+      if (url.startsWith('/api/coordinator/students?')) {
+        return jsonRes({
+          items: [
+            {
+              id: '21',
+              name: 'Arjun Nair',
+              registerNo: '2026UCS101',
+              batchYear: 2026,
+              isActive: true,
+              activatedAt: '2027-01-10T05:00:00.000Z',
+              lastLoginAt: '2027-02-05T11:30:00.000Z', // 5 Feb 2027, 5:00 pm IST
+              registeredDrivesCount: 2,
+              selectedCount: 1,
+              selectedDrives: [
+                { driveId: '5', companyName: 'Zenith Softworks', title: 'Analyst' },
+              ],
+            },
+            {
+              id: '22',
+              name: 'Meera Iyer',
+              registerNo: '2026UCS102',
+              batchYear: 2026,
+              isActive: true,
+              activatedAt: '2027-01-10T05:00:00.000Z',
+              lastLoginAt: null,
+              registeredDrivesCount: 1,
+              selectedCount: 0,
+              selectedDrives: [],
+            },
+            {
+              id: '23',
+              name: 'Karthik Raj',
+              registerNo: '2026UCS103',
+              batchYear: 2026,
+              isActive: true,
+              activatedAt: null,
+              lastLoginAt: null,
+              registeredDrivesCount: 0,
+              selectedCount: 0,
+              selectedDrives: [],
+            },
+          ],
+          pagination: { page: 1, limit: 25, total: 3, totalPages: 1 },
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/coordinator/students']}>
+        <AuthProvider>
+          <CoordinatorStudentsPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Arjun Nair')).toBeInTheDocument();
+    expect(screen.getByText('B.Sc. Computer Science (Unaided)')).toBeInTheDocument();
+    expect(screen.getByText('Read-only view')).toBeInTheDocument();
+    expect(screen.getByText('Last signed in: 5 Feb 2027, 5:00 pm')).toBeInTheDocument();
+    expect(screen.getByText('2 drives registered')).toBeInTheDocument();
+    expect(screen.getByText('Selected: Zenith Softworks — Analyst')).toBeInTheDocument();
+
+    expect(screen.getByText('Meera Iyer')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Never signed in' })).toBeInTheDocument();
+    expect(screen.getByText('1 drive registered')).toBeInTheDocument();
+
+    expect(screen.getByText('Karthik Raj')).toBeInTheDocument();
+    expect(screen.getByText('Not activated')).toBeInTheDocument();
+    expect(screen.getByText('0 drives registered')).toBeInTheDocument();
+
+    // Navigation includes both Drives and Students
+    const mobileNav = screen.getByRole('navigation', { name: 'Coordinator navigation' });
+    expect(within(mobileNav).getByText('Drives')).toBeInTheDocument();
+    expect(within(mobileNav).getByText('Students')).toBeInTheDocument();
+
+    // Filters & search send expected query parameters
+    fireEvent.click(screen.getByRole('button', { name: 'Never signed in' }));
+    await screen.findByText('Arjun Nair');
+    expect(requestedUrls.some((u) => u.includes('filter=never_signed_in'))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Not registered for any drive' }));
+    await screen.findByText('Arjun Nair');
+    expect(requestedUrls.some((u) => u.includes('filter=not_registered'))).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Search students'), {
+      target: { value: '2026UCS101' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await screen.findByText('Arjun Nair');
+    expect(requestedUrls.some((u) => u.includes('q=2026UCS101'))).toBe(true);
+
+    // Strictly read-only
+    expect(
+      screen.queryByRole('button', { name: /add|create|edit|delete|upload|publish|download/i }),
+    ).not.toBeInTheDocument();
   });
 });
 

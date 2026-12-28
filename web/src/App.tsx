@@ -9,6 +9,7 @@ import { AdminStaffPage } from './pages/AdminStaffPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { CoordinatorDashboardPage } from './pages/CoordinatorDashboardPage';
 import { CoordinatorDriveDetailPage } from './pages/CoordinatorDriveDetailPage';
+import { CoordinatorStudentsPage } from './pages/CoordinatorStudentsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { OfficerCompaniesPage } from './pages/OfficerCompaniesPage';
@@ -189,6 +190,14 @@ function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['coordinator']}>
             <CoordinatorDriveDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/coordinator/students"
+        element={
+          <ProtectedRoute allowedRoles={['coordinator']}>
+            <CoordinatorStudentsPage />
           </ProtectedRoute>
         }
       />

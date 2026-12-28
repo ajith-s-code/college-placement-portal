@@ -707,6 +707,85 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     expect(ownStu.status).toBe(200);
     expect(ownStu.body.student.resumeFileId).toBeUndefined();
 
+    // Record a selection for stuCse1 on sharedDriveId and create a not-activated CSE student
+    await w.db.query(
+      "UPDATE applications SET status = 'selected' WHERE drive_id = $1 AND student_id = $2",
+      [sharedDriveId, w.stuCse1Id],
+    );
+    const notActivatedId = (
+      await w.db.query<{ id: string }>(
+        `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+         VALUES ('Pending CSE', 'pending.cse@fake.edu', 'hash', 'student', $1, TRUE, TRUE, NULL)
+         RETURNING id::text AS id`,
+        [w.cseId],
+      )
+    ).rows[0]!.id;
+    await w.db.query(
+      `INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears)
+       VALUES ($1, '2026CSE003', 2026, 7.5, 0)`,
+      [notActivatedId],
+    );
+    // Reset stuCse2's last_login_at and verify a failed login does NOT set last_login_at
+    await w.db.query('UPDATE users SET last_login_at = NULL WHERE id = $1', [w.stuCse2Id]);
+    await request(w.app)
+      .post('/api/auth/login')
+      .send({ email: 'rohan@fake.edu', password: 'WrongPassword!12', turnstileToken: 'ok' });
+    const stu2LoginCheck = await w.db.query<{ last_login_at: string | null }>(
+      'SELECT last_login_at::text AS last_login_at FROM users WHERE id = $1',
+      [w.stuCse2Id],
+    );
+    expect(stu2LoginCheck.rows[0]!.last_login_at).toBeNull();
+
+    // GET /api/coordinator/students: ignores departmentId override, enforces own course strictly
+    const cseList = await coordCse.agent.get(`/api/coordinator/students?departmentId=${w.itId}`);
+    expect(cseList.status).toBe(200);
+    expect(cseList.body.items.map((s: { registerNo: string }) => s.registerNo)).toEqual([
+      '2026CSE001',
+      '2026CSE002',
+      '2026CSE003',
+    ]);
+    const row1 = cseList.body.items[0];
+    expect(row1.lastLoginAt).not.toBeNull();
+    expect(row1.registeredDrivesCount).toBe(1);
+    expect(row1.selectedCount).toBe(1);
+    expect(row1.selectedDrives).toEqual([
+      { driveId: sharedDriveId, companyName: 'Alpha Fake', title: 'Shared Drive' },
+    ]);
+    expect(row1.resumeFileId).toBeUndefined();
+
+    const row2 = cseList.body.items[1];
+    expect(row2.activatedAt).not.toBeNull();
+    expect(row2.lastLoginAt).toBeNull();
+    expect(row2.registeredDrivesCount).toBe(0);
+    expect(row2.selectedCount).toBe(0);
+
+    const row3 = cseList.body.items[2];
+    expect(row3.activatedAt).toBeNull();
+    expect(row3.lastLoginAt).toBeNull();
+
+    // IT coordinator cannot see ANY CSE student in /students
+    const itList = await coordIt.agent.get(`/api/coordinator/students?departmentId=${w.cseId}`);
+    expect(itList.status).toBe(200);
+    expect(itList.body.items.map((s: { registerNo: string }) => s.registerNo)).toEqual(['2026IT001']);
+
+    // Filter: never_signed_in
+    const neverSignedIn = await coordCse.agent.get('/api/coordinator/students?filter=never_signed_in');
+    expect(neverSignedIn.body.items.map((s: { registerNo: string }) => s.registerNo)).toEqual([
+      '2026CSE002',
+      '2026CSE003',
+    ]);
+
+    // Filter: not_registered
+    const notRegistered = await coordCse.agent.get('/api/coordinator/students?filter=not_registered');
+    expect(notRegistered.body.items.map((s: { registerNo: string }) => s.registerNo)).toEqual([
+      '2026CSE002',
+      '2026CSE003',
+    ]);
+
+    // Search by register number or name
+    const searched = await coordCse.agent.get('/api/coordinator/students?q=2026CSE001');
+    expect(searched.body.items.map((s: { registerNo: string }) => s.registerNo)).toEqual(['2026CSE001']);
+
     // Coordinator write attempt refused
     expect(
       (

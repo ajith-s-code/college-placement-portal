@@ -278,6 +278,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /coordinator/drives/:id/eligible-not-registered', method: 'get', path: `/api/coordinator/drives/${fx.cseDriveId}/eligible-not-registered`, allowed: ['coordinator'] },
       { label: 'GET /coordinator/drives/:id/registrations', method: 'get', path: `/api/coordinator/drives/${fx.cseDriveId}/registrations`, allowed: ['coordinator'] },
       { label: 'GET /coordinator/drives/:id/results', method: 'get', path: `/api/coordinator/drives/${fx.cseDriveId}/results`, allowed: ['coordinator'] },
+      { label: 'GET /coordinator/students', method: 'get', path: '/api/coordinator/students', allowed: ['coordinator'] },
       { label: 'GET /coordinator/students/:id', method: 'get', path: `/api/coordinator/students/${fx.stuCseId}`, allowed: ['coordinator'] },
 
       // Student (CSE eligible student — tested against CSE drive)

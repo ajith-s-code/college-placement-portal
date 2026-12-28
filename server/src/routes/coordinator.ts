@@ -365,6 +365,120 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
     );
   });
 
+  // Own-department student list (read-only; never accepts departmentId from the request; omits resume_file_id).
+  router.get('/students', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const pagination = parsePagination(req.query);
+    const searchQuery =
+      typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
+    const rawFilter = typeof req.query.filter === 'string' ? req.query.filter.trim() : 'all';
+    const filter =
+      rawFilter === 'never_signed_in' || rawFilter === 'not_registered' ? rawFilter : 'all';
+
+    const conditions = ["u.role = 'student'", 'u.department_id = $1'];
+    const values: unknown[] = [deptId];
+
+    if (searchQuery) {
+      values.push(`%${searchQuery}%`);
+      const idx = values.length;
+      conditions.push(`(u.name ILIKE $${idx} OR sp.register_no ILIKE $${idx})`);
+    }
+    if (filter === 'never_signed_in') {
+      conditions.push('u.last_login_at IS NULL');
+    } else if (filter === 'not_registered') {
+      conditions.push(
+        `NOT EXISTS (
+           SELECT 1 FROM applications a
+           WHERE a.student_id = u.id AND a.status <> 'withdrawn'
+         )`,
+      );
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+    const totalRes = await deps.db.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       ${whereClause}`,
+      values,
+    );
+
+    values.push(pagination.limit, pagination.offset);
+    const rowsRes = await deps.db.query<{
+      id: string;
+      name: string;
+      register_no: string;
+      batch_year: number;
+      is_active: boolean;
+      activated_at: string | null;
+      last_login_at: string | null;
+      registered_drives_count: string;
+      selected_count: string;
+      selected_drives: Array<{ driveId: string; companyName: string; title: string }>;
+    }>(
+      `SELECT
+         u.id::text AS id,
+         u.name,
+         sp.register_no,
+         sp.batch_year,
+         u.is_active,
+         u.activated_at::text AS activated_at,
+         u.last_login_at::text AS last_login_at,
+         (
+           SELECT count(*)::text
+           FROM applications a
+           WHERE a.student_id = u.id AND a.status <> 'withdrawn'
+         ) AS registered_drives_count,
+         (
+           SELECT count(*)::text
+           FROM applications a
+           WHERE a.student_id = u.id AND a.status = 'selected'
+         ) AS selected_count,
+         COALESCE(
+           (
+             SELECT json_agg(
+               json_build_object(
+                 'driveId', d.id::text,
+                 'companyName', c.name,
+                 'title', d.title
+               ) ORDER BY d.drive_date DESC, d.id DESC
+             )
+             FROM applications a
+             JOIN drives d ON d.id = a.drive_id
+             JOIN companies c ON c.id = d.company_id
+             WHERE a.student_id = u.id AND a.status = 'selected'
+           ),
+           '[]'::json
+         ) AS selected_drives
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       ${whereClause}
+       ORDER BY sp.batch_year DESC, sp.register_no ASC
+       LIMIT $${values.length - 1} OFFSET $${values.length}`,
+      values,
+    );
+
+    res.status(200).json(
+      buildPaginated(
+        rowsRes.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          registerNo: r.register_no,
+          batchYear: r.batch_year,
+          isActive: r.is_active,
+          activatedAt: r.activated_at,
+          lastLoginAt: r.last_login_at,
+          registeredDrivesCount: Number(r.registered_drives_count),
+          selectedCount: Number(r.selected_count),
+          selectedDrives: r.selected_drives,
+        })),
+        Number(totalRes.rows[0]!.count),
+        pagination,
+      ),
+    );
+  });
+
   // Own-department student view (explicitly omits resume_file_id per visibility rule).
   router.get('/students/:studentId', async (req, res) => {
     const deptId = req.auth!.user.departmentId!;

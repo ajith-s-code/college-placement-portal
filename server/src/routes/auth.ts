@@ -169,7 +169,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
 
     const session = await deps.db.withTransaction(async (client) => {
       await client.query(
-        'UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = $1',
+        'UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1',
         [user.id],
       );
       const created = await createSession(client, {
