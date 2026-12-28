@@ -3,7 +3,7 @@
 A short guide for each of the four roles in the College Placement Portal.  
 Everyone signs in at the same login screen—**there is no role selector**. The portal opens the right workspace based on your account.
 
-> **Password resets & activation:** New accounts receive a single-use expiring link by email. If you forget your password, click **Forgot password?** on the sign-in screen.
+> **Password resets & activation:** New accounts receive a single-use expiring link by email. If you forget your password, click **Forgot password?** on the sign-in screen. All new passwords must be at least **12 characters** long.
 
 ---
 

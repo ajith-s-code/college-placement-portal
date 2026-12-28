@@ -19,8 +19,8 @@ export function ChangePasswordPage() {
     event.preventDefault();
     setError(null);
 
-    if (newPassword.length < 10) {
-      setError('New password must be at least 10 characters long.');
+    if (newPassword.length < 12) {
+      setError('New password must be at least 12 characters long.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -64,7 +64,7 @@ export function ChangePasswordPage() {
 
         <div>
           <label htmlFor="change-new-password" className="block text-sm font-semibold text-ink">
-            New password (10+ characters)
+            New password (12+ characters)
           </label>
           <input
             id="change-new-password"

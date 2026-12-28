@@ -5,15 +5,14 @@ import { generateOpaqueToken, hashPassword } from '../auth/crypto.js';
 import { revokeAllUserSessions } from '../auth/sessions.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
-import type { Mailer } from '../mail/mailer.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { enqueueOutboxEmail } from '../notifications/outbox.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
 export interface SuperAdminRouterDeps {
   db: DbPool;
-  mailer: Mailer;
   appBaseUrl: string;
   authTokenExpiryHours: number;
 }
@@ -327,28 +326,28 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           ttlMinutes: deps.authTokenExpiryHours * 60,
         });
 
+        const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+        await enqueueOutboxEmail(client, {
+          to: user.email,
+          subject: 'Activate your Placement Portal account',
+          text: [
+            `Hello ${user.name},`,
+            '',
+            `An account has been created for you on the College Placement Portal (${user.role}).`,
+            'Use the single-use link below to set your password and activate your account:',
+            activateUrl,
+            '',
+            `This link expires in ${deps.authTokenExpiryHours} hours.`,
+          ].join('\n'),
+        });
+
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'staff.created',
           details: { targetUserId: user.id, role: user.role, departmentId: user.department_id },
         });
 
-        return { user, rawToken: token.rawToken };
-      });
-
-      const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(created.rawToken)}`;
-      await deps.mailer.sendMail({
-        to: created.user.email,
-        subject: 'Activate your Placement Portal account',
-        text: [
-          `Hello ${created.user.name},`,
-          '',
-          `An account has been created for you on the College Placement Portal (${created.user.role}).`,
-          'Use the single-use link below to set your password and activate your account:',
-          activateUrl,
-          '',
-          `This link expires in ${deps.authTokenExpiryHours} hours.`,
-        ].join('\n'),
+        return { user };
       });
 
       res.status(201).json({
@@ -470,7 +469,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   router.post('/staff/:id/resend-activation', async (req, res) => {
     const targetId = parseBigIntIdString(req.params.id, 'staff ID');
 
-    const issued = await deps.db.withTransaction(async (client) => {
+    await deps.db.withTransaction(async (client) => {
       const userRes = await client.query<{
         id: string;
         name: string;
@@ -500,27 +499,25 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         ttlMinutes: deps.authTokenExpiryHours * 60,
       });
 
+      const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+      await enqueueOutboxEmail(client, {
+        to: user.email,
+        subject: 'Activate your Placement Portal account',
+        text: [
+          `Hello ${user.name},`,
+          '',
+          'Use the single-use link below to activate your account:',
+          activateUrl,
+          '',
+          `This link expires in ${deps.authTokenExpiryHours} hours.`,
+        ].join('\n'),
+      });
+
       await writeAuditLog(client, {
         actorId: req.auth!.user.id,
         action: 'staff.activation_resent',
         details: { targetUserId: user.id },
       });
-
-      return { user, rawToken: token.rawToken };
-    });
-
-    const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(issued.rawToken)}`;
-    await deps.mailer.sendMail({
-      to: issued.user.email,
-      subject: 'Activate your Placement Portal account',
-      text: [
-        `Hello ${issued.user.name},`,
-        '',
-        'Use the single-use link below to activate your account:',
-        activateUrl,
-        '',
-        `This link expires in ${deps.authTokenExpiryHours} hours.`,
-      ].join('\n'),
     });
 
     res.status(200).json({ message: 'Activation link sent.' });

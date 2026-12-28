@@ -1,11 +1,13 @@
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp, type CreateAppOptions } from '../src/app.js';
+import { cleanupExpiredAuthRecords } from '../src/auth/cleanup.js';
 import { hashPassword, sha256Hex } from '../src/auth/crypto.js';
 import { issueAuthToken } from '../src/auth/tokens.js';
 import { createTurnstileVerifier, type TurnstileVerifier } from '../src/auth/turnstile.js';
 import type { DbPool } from '../src/db/types.js';
-import { createMailer } from '../src/mail/mailer.js';
+import { createMailer, type Mailer } from '../src/mail/mailer.js';
+import { NotificationWorker } from '../src/notifications/worker.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
 
 const TEST_ENV: CreateAppOptions['env'] = {
@@ -334,9 +336,20 @@ describe('activation and password reset links', () => {
     expect(existingRes.status).toBe(200);
     expect(missingRes.body).toEqual(existingRes.body);
 
+    // Delivered asynchronously through the background worker (never inline or in in-app alerts)
+    expect(mailer.getOutbox!()).toHaveLength(0);
+    const worker = new NotificationWorker({ db, mailer, batchSize: 10 });
+    await worker.runOnce();
+
     const outbox = mailer.getOutbox!();
     expect(outbox).toHaveLength(1);
     expect(outbox[0]!.to).toBe('reset@fake.edu');
+
+    // Outbox body cleared after delivery
+    const outboxRow = await db.query<{ body_text: string; email_status: string }>(
+      'SELECT body_text, email_status::text AS email_status FROM email_outbox LIMIT 1',
+    );
+    expect(outboxRow.rows[0]).toEqual({ body_text: '', email_status: 'sent' });
 
     const rawToken = extractTokenFromEmail(outbox[0]!.text);
     const dbToken = await db.query<{ token_hash: string }>(
@@ -371,6 +384,144 @@ describe('activation and password reset links', () => {
       .post('/api/auth/login')
       .send({ email: 'reset@fake.edu', password: 'ResetStrongPassword!99', turnstileToken: 'valid-test-token' });
     expect(newLogin.status).toBe(200);
+  });
+
+  it('queues password reset and staff activation emails cleanly even when SMTP is down, and scrubs body on terminal failure', async () => {
+    const { db, app, cseId, password, insertUser } = await setupContext();
+    const saId = await insertUser({
+      name: 'SA',
+      email: 'sa@fake.edu',
+      role: 'super_admin',
+      departmentId: null,
+    });
+    const resetUserId = await insertUser({
+      name: 'Reset User',
+      email: 'downsmtp@fake.edu',
+      role: 'student',
+      departmentId: cseId,
+    });
+    expect(saId).toBeTruthy();
+    expect(resetUserId).toBeTruthy();
+
+    // Password reset request returns 200 even if SMTP is failing
+    const resetReq = await request(app)
+      .post('/api/auth/password-reset/request')
+      .send({ email: 'downsmtp@fake.edu', turnstileToken: 'valid-test-token' });
+    expect(resetReq.status).toBe(200);
+
+    // Staff creation returns 201 even if SMTP is failing
+    const saAgent = request.agent(app);
+    const saLogin = await saAgent
+      .post('/api/auth/login')
+      .send({ email: 'sa@fake.edu', password, turnstileToken: 'valid-test-token' });
+    const staffRes = await saAgent
+      .post('/api/super-admin/staff')
+      .set('X-CSRF-Token', saLogin.body.csrfToken)
+      .send({ name: 'New Officer', email: 'off.new@fake.edu', role: 'admin' });
+    expect(staffRes.status).toBe(201);
+
+    const failingMailer: Mailer = {
+      async sendMail() {
+        throw new Error('SMTP unavailable');
+      },
+    };
+    const worker = new NotificationWorker({
+      db,
+      mailer: failingMailer,
+      maxAttempts: 1,
+      baseBackoffSeconds: 10,
+    });
+    const tick = await worker.runOnce();
+    expect(tick).toEqual({ claimed: 2, sent: 0, retried: 0, failed: 2 });
+
+    const rows = await db.query<{ email_status: string; body_text: string; last_error: string }>(
+      'SELECT email_status::text AS email_status, body_text, last_error FROM email_outbox ORDER BY id',
+    );
+    expect(rows.rows).toHaveLength(2);
+    expect(rows.rows.every((r) => r.email_status === 'failed' && r.body_text === '' && r.last_error.includes('SMTP unavailable'))).toBe(true);
+  });
+
+  it('cleans up expired and stale revoked/used sessions and tokens without touching active ones', async () => {
+    const { db, cseId, insertUser } = await setupContext();
+    const userId = await insertUser({
+      name: 'Cleanup User',
+      email: 'cleanup@fake.edu',
+      role: 'student',
+      departmentId: cseId,
+    });
+
+    await db.query(
+      `INSERT INTO sessions (id, user_id, csrf_token, expires_at, revoked_at)
+       VALUES
+         ('sess_active', $1, 'c1', now() + interval '1 hour', NULL),
+         ('sess_recent_revoked', $1, 'c2', now() + interval '1 hour', now() - interval '2 hours'),
+         ('sess_expired', $1, 'c3', now() - interval '1 minute', NULL),
+         ('sess_old_revoked', $1, 'c4', now() + interval '1 hour', now() - interval '2 days')`,
+      [userId],
+    );
+    await db.query(
+      `INSERT INTO auth_tokens (user_id, purpose, token_hash, expires_at, used_at)
+       VALUES
+         ($1, 'password_reset', 'tok_active', now() + interval '1 hour', NULL),
+         ($1, 'password_reset', 'tok_recent_used', now() + interval '1 hour', now() - interval '2 hours'),
+         ($1, 'password_reset', 'tok_expired', now() - interval '1 minute', NULL),
+         ($1, 'account_activation', 'tok_old_used', now() + interval '1 hour', now() - interval '2 days')`,
+      [userId],
+    );
+
+    const result = await cleanupExpiredAuthRecords(db);
+    expect(result).toEqual({ deletedSessions: 2, deletedTokens: 2 });
+
+    const leftSessions = await db.query<{ id: string }>('SELECT id FROM sessions ORDER BY id');
+    expect(leftSessions.rows.map((r) => r.id)).toEqual(['sess_active', 'sess_recent_revoked']);
+    const leftTokens = await db.query<{ token_hash: string }>('SELECT token_hash FROM auth_tokens ORDER BY token_hash');
+    expect(leftTokens.rows.map((r) => r.token_hash)).toEqual(['tok_active', 'tok_recent_used']);
+  });
+
+  it('requires at least 12 characters for new passwords on activate, reset, and change-password', async () => {
+    const { db, app, cseId, password, insertUser } = await setupContext();
+    const userId = await insertUser({
+      name: 'Pw User',
+      email: 'pw12@fake.edu',
+      role: 'student',
+      departmentId: cseId,
+    });
+
+    const resetTok = await db.withTransaction((client) =>
+      issueAuthToken(client, { userId, purpose: 'password_reset', ttlMinutes: 30 }),
+    );
+    const actTok = await db.withTransaction((client) =>
+      issueAuthToken(client, { userId, purpose: 'account_activation', ttlMinutes: 30 }),
+    );
+
+    const shortReset = await request(app)
+      .post('/api/auth/password-reset/confirm')
+      .send({ token: resetTok.rawToken, newPassword: 'ShortPass1!' }); // 11 chars
+    expect(shortReset.status).toBe(400);
+    expect(JSON.stringify(shortReset.body)).toContain('at least 12 characters');
+
+    const shortActivate = await request(app)
+      .post('/api/auth/activate')
+      .send({ token: actTok.rawToken, password: 'ShortPass1!' }); // 11 chars
+    expect(shortActivate.status).toBe(400);
+    expect(JSON.stringify(shortActivate.body)).toContain('at least 12 characters');
+
+    const agent = request.agent(app);
+    const loginRes = await agent
+      .post('/api/auth/login')
+      .send({ email: 'pw12@fake.edu', password, turnstileToken: 'valid-test-token' });
+    const shortChange = await agent
+      .post('/api/auth/change-password')
+      .set('X-CSRF-Token', loginRes.body.csrfToken)
+      .send({ currentPassword: password, newPassword: 'ShortPass1!' });
+    expect(shortChange.status).toBe(400);
+    expect(JSON.stringify(shortChange.body)).toContain('at least 12 characters');
+
+    const validChange = await agent
+      .post('/api/auth/change-password')
+      .set('X-CSRF-Token', loginRes.body.csrfToken)
+      .send({ currentPassword: password, newPassword: 'ValidPass12!' }); // 12 chars
+    expect(validChange.status).toBe(200);
   });
 });
 

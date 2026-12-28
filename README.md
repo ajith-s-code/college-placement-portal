@@ -93,7 +93,7 @@ DEV_STUDENT_PASSWORD=<YOUR_DEV_STUDENT_PASSWORD_12_PLUS_CHARS>
 
 ### 4. Run database migrations
 
-This creates all tables, views, triggers, and rules (`001` through `009`). It is safe to re-run and never deletes existing data.
+This creates all tables, views, triggers, and rules (`001` through `010`). It is safe to re-run and never deletes existing data.
 
 ```powershell
 npm.cmd run db:migrate

@@ -22,8 +22,8 @@ export function ResetPasswordPage() {
       setError('This reset link is missing a token.');
       return;
     }
-    if (newPassword.length < 10) {
-      setError('Password must be at least 10 characters long.');
+    if (newPassword.length < 12) {
+      setError('Password must be at least 12 characters long.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -48,7 +48,7 @@ export function ResetPasswordPage() {
   return (
     <AuthLayout
       title="Set new password"
-      subtitle="Choose a strong password of at least 10 characters. All existing sessions will end."
+      subtitle="Choose a strong password of at least 12 characters. All existing sessions will end."
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4" noValidate>
         {error && <ErrorBanner message={error} />}

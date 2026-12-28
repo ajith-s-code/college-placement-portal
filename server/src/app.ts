@@ -122,7 +122,6 @@ export function createApp(options: CreateAppOptions): Express {
       lockoutMinutes: env.LOCKOUT_MINUTES,
       passwordResetExpiryMinutes: env.PASSWORD_RESET_EXPIRY_MINUTES,
       verifyTurnstile,
-      mailer,
       rateLimiters,
     }),
   );
@@ -130,7 +129,6 @@ export function createApp(options: CreateAppOptions): Express {
     '/api/super-admin',
     createSuperAdminRouter({
       db,
-      mailer,
       appBaseUrl: env.APP_BASE_URL,
       authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
     }),

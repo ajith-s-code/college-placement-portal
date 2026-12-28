@@ -67,6 +67,52 @@ export async function claimDueNotifications(
   });
 }
 
+type ClaimedOutboxEmail = {
+  id: string;
+  to_email: string;
+  subject: string;
+  body_text: string;
+  email_attempts: number;
+};
+
+/**
+ * Claims a batch of due outbox emails atomically using FOR UPDATE SKIP LOCKED
+ * and a short time-limited lease (claimed_until).
+ */
+export async function claimDueOutboxEmails(
+  db: DbPool,
+  params: { workerId: string; batchSize: number; leaseSeconds: number },
+): Promise<ClaimedOutboxEmail[]> {
+  return db.withTransaction(async (client) => {
+    const res = await client.query<ClaimedOutboxEmail>(
+      `WITH due AS (
+         SELECT id
+         FROM email_outbox
+         WHERE email_status IN ('pending', 'retry')
+           AND next_retry_at <= now()
+           AND (claimed_until IS NULL OR claimed_until < now())
+         ORDER BY next_retry_at ASC, id ASC
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE email_outbox o
+       SET
+         claimed_by = $1,
+         claimed_until = now() + make_interval(secs => $3::int)
+       FROM due
+       WHERE o.id = due.id
+       RETURNING
+         o.id::text AS id,
+         o.to_email,
+         o.subject,
+         o.body_text,
+         o.email_attempts`,
+      [params.workerId, params.batchSize, params.leaseSeconds],
+    );
+    return res.rows;
+  });
+}
+
 export class NotificationWorker {
   readonly workerId: string;
   private readonly db: DbPool;
@@ -162,8 +208,77 @@ export class NotificationWorker {
       }
     }
 
+    const outboxClaimed = await claimDueOutboxEmails(this.db, {
+      workerId: this.workerId,
+      batchSize: this.batchSize,
+      leaseSeconds: this.leaseSeconds,
+    });
+
+    for (const item of outboxClaimed) {
+      try {
+        await this.mailer.sendMail({
+          to: item.to_email,
+          subject: item.subject,
+          text: item.body_text,
+        });
+
+        await this.db.query(
+          `UPDATE email_outbox
+           SET
+             email_status = 'sent',
+             emailed_at = now(),
+             email_attempts = email_attempts + 1,
+             body_text = '',
+             last_error = NULL,
+             claimed_by = NULL,
+             claimed_until = NULL
+           WHERE id = $1 AND claimed_by = $2`,
+          [item.id, this.workerId],
+        );
+        sent += 1;
+      } catch (err) {
+        const nextAttempts = item.email_attempts + 1;
+        const exhausted = nextAttempts >= this.maxAttempts;
+        const backoffSeconds = this.baseBackoffSeconds * 2 ** Math.min(item.email_attempts, 6);
+        const errorMessage = (err instanceof Error ? err.message : 'Email delivery failed').slice(
+          0,
+          500,
+        );
+
+        await this.db.query(
+          `UPDATE email_outbox
+           SET
+             email_status = $3::email_delivery_status,
+             email_attempts = $4,
+             next_retry_at = CASE
+               WHEN $3 = 'retry' THEN now() + make_interval(secs => $5::int)
+               ELSE next_retry_at
+             END,
+             body_text = CASE WHEN $3 = 'failed' THEN '' ELSE body_text END,
+             last_error = $6,
+             claimed_by = NULL,
+             claimed_until = NULL
+           WHERE id = $1 AND claimed_by = $2`,
+          [
+            item.id,
+            this.workerId,
+            exhausted ? 'failed' : 'retry',
+            nextAttempts,
+            backoffSeconds,
+            errorMessage,
+          ],
+        );
+
+        if (exhausted) {
+          failed += 1;
+        } else {
+          retried += 1;
+        }
+      }
+    }
+
     return {
-      claimed: claimed.length,
+      claimed: claimed.length + outboxClaimed.length,
       sent,
       retried,
       failed,

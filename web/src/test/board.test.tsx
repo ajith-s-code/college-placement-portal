@@ -5,7 +5,10 @@ import { AuthProvider } from '../auth/AuthContext';
 import { RoundProgressLine } from '../components/RoundProgressLine';
 import { StatusFlap } from '../components/StatusFlap';
 import { formatDateTime, formatTimeLeft } from '../lib/time';
+import { ActivateAccountPage } from '../pages/ActivateAccountPage';
+import { ChangePasswordPage } from '../pages/ChangePasswordPage';
 import { LoginPage } from '../pages/LoginPage';
+import { ResetPasswordPage } from '../pages/ResetPasswordPage';
 import { StudentHomePage } from '../pages/StudentHomePage';
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -300,5 +303,47 @@ describe('StudentHomePage departure board', () => {
       expect(screen.getByText('No open drives right now')).toBeInTheDocument();
       expect(screen.getByText('No applications yet')).toBeInTheDocument();
     });
+  });
+});
+
+describe('Minimum 12-character password validation', () => {
+  it('enforces 12 characters on ActivateAccountPage, ResetPasswordPage, and ChangePasswordPage', () => {
+    const { unmount: unmountAct } = render(
+      <MemoryRouter initialEntries={['/activate?token=abcdefghijklmnopqrstuv']}>
+        <ActivateAccountPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText(/create password \(12\+ characters\)/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/create password/i), { target: { value: 'ShortPass1!' } });
+    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'ShortPass1!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Activate account' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Password must be at least 12 characters long.');
+    unmountAct();
+
+    const { unmount: unmountReset } = render(
+      <MemoryRouter initialEntries={['/reset-password?token=abcdefghijklmnopqrstuv']}>
+        <ResetPasswordPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/at least 12 characters/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'ShortPass1!' } });
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'ShortPass1!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update password' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Password must be at least 12 characters long.');
+    unmountReset();
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <ChangePasswordPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText(/new password \(12\+ characters\)/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'OldPassword!12' } });
+    fireEvent.change(screen.getByLabelText(/new password \(12\+ characters\)/i), { target: { value: 'ShortPass1!' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'ShortPass1!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save new password' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('New password must be at least 12 characters long.');
   });
 });

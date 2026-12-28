@@ -135,7 +135,7 @@ sudo mkdir -p /var/lib/placement/uploads
 sudo chown -R placement:placement /var/lib/placement/uploads
 sudo chmod 700 /var/lib/placement/uploads
 
-# Run migrations (001 through 009)
+# Run migrations (001 through 010)
 set -a && source /etc/placement/portal.env && set +a
 npm run db:migrate
 

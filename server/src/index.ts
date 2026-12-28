@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { startDailyAuthCleanup } from './auth/cleanup.js';
 import { loadServerEnv } from './config/env.js';
 import { createPgPool } from './db/pool.js';
 import { createMailer } from './mail/mailer.js';
@@ -29,6 +30,8 @@ const worker = env.WORKER_ENABLED
     })
   : null;
 
+const cleanupHandle = startDailyAuthCleanup(db);
+
 const server = app.listen(env.PORT, () => {
   console.log(`Placement Portal API listening on port ${env.PORT} (${env.NODE_ENV})`);
   if (worker) {
@@ -40,6 +43,7 @@ const server = app.listen(env.PORT, () => {
 async function shutdown(signal: string): Promise<void> {
   console.log(`Received ${signal}, closing server...`);
   worker?.stop();
+  cleanupHandle.stop();
   server.close(async () => {
     await db.close();
     process.exit(0);

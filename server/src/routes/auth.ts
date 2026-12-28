@@ -13,8 +13,8 @@ import {
 } from '../auth/sessions.js';
 import { consumeAuthToken, issueAuthToken } from '../auth/tokens.js';
 import type { TurnstileVerifier } from '../auth/turnstile.js';
+import { enqueueOutboxEmail } from '../notifications/outbox.js';
 import type { DbPool } from '../db/types.js';
-import type { Mailer } from '../mail/mailer.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import type { RateLimiters } from '../middleware/rateLimit.js';
@@ -26,7 +26,7 @@ const GENERIC_INVALID_TOKEN_ERROR = 'This link is invalid or has expired.';
 
 const strongPasswordSchema = z
   .string()
-  .min(10, 'Password must be at least 10 characters long.')
+  .min(12, 'Password must be at least 12 characters long.')
   .max(200, 'Password is too long.');
 
 // No role field allowed: server always reads the role from the users table.
@@ -74,7 +74,6 @@ export interface AuthRouterDeps {
   lockoutMinutes: number;
   passwordResetExpiryMinutes: number;
   verifyTurnstile: TurnstileVerifier;
-  mailer: Mailer;
   rateLimiters: RateLimiters;
 }
 
@@ -304,31 +303,29 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
 
     const user = userRes.rows[0];
     if (user && user.is_active && user.activated_at) {
-      const issued = await deps.db.withTransaction(async (client) => {
+      await deps.db.withTransaction(async (client) => {
         const token = await issueAuthToken(client, {
           userId: user.id,
           purpose: 'password_reset',
           ttlMinutes: deps.passwordResetExpiryMinutes,
         });
+        const resetUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token.rawToken)}`;
+        await enqueueOutboxEmail(client, {
+          to: user.email,
+          subject: 'Reset your Placement Portal password',
+          text: [
+            `Hello ${user.name},`,
+            '',
+            'Use the link below to reset your password. This link expires and can be used only once:',
+            resetUrl,
+            '',
+            `It expires in ${deps.passwordResetExpiryMinutes} minutes. If you did not request this, you can ignore this email.`,
+          ].join('\n'),
+        });
         await writeAuditLog(client, {
           actorId: user.id,
           action: 'auth.password_reset_requested',
         });
-        return token;
-      });
-
-      const resetUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(issued.rawToken)}`;
-      await deps.mailer.sendMail({
-        to: user.email,
-        subject: 'Reset your Placement Portal password',
-        text: [
-          `Hello ${user.name},`,
-          '',
-          'Use the link below to reset your password. This link expires and can be used only once:',
-          resetUrl,
-          '',
-          `It expires in ${deps.passwordResetExpiryMinutes} minutes. If you did not request this, you can ignore this email.`,
-        ].join('\n'),
       });
     }
 

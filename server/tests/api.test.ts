@@ -7,6 +7,7 @@ import { createApp, type CreateAppOptions } from '../src/app.js';
 import { hashPassword } from '../src/auth/crypto.js';
 import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
+import { NotificationWorker } from '../src/notifications/worker.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
 
@@ -260,14 +261,20 @@ describe('Super Admin API & access guards', () => {
       ).status,
     ).toBe(409);
 
-    // Create coordinator for ECE -> succeeds & sends activation email
+    // Create coordinator for ECE -> succeeds & queues activation email in background outbox
     const coordCreate = await sa.agent
       .post('/api/super-admin/staff')
       .set('X-CSRF-Token', sa.csrf)
       .send({ name: 'ECE Coord', email: 'coord.ece@fake.edu', role: 'coordinator', departmentId: eceId });
     expect(coordCreate.status).toBe(201);
-    expect(w.mailer.getOutbox!()).toHaveLength(1);
     const eceCoordId = coordCreate.body.staff.id as string;
+
+    // Not sent synchronously inside the HTTP request; delivered by the background worker
+    expect(w.mailer.getOutbox!()).toHaveLength(0);
+    const worker = new NotificationWorker({ db: w.db, mailer: w.mailer, batchSize: 10 });
+    await worker.runOnce();
+    expect(w.mailer.getOutbox!()).toHaveLength(1);
+    expect(w.mailer.getOutbox!()[0]!.to).toBe('coord.ece@fake.edu');
 
     // Second active coordinator for ECE -> 409
     expect(
@@ -279,7 +286,7 @@ describe('Super Admin API & access guards', () => {
       ).status,
     ).toBe(409);
 
-    // Resend activation works while active & unactivated
+    // Resend activation works while active & unactivated (queued through worker)
     expect(
       (
         await sa.agent
@@ -287,7 +294,19 @@ describe('Super Admin API & access guards', () => {
           .set('X-CSRF-Token', sa.csrf)
       ).status,
     ).toBe(200);
+    expect(w.mailer.getOutbox!()).toHaveLength(1);
+    await worker.runOnce();
     expect(w.mailer.getOutbox!()).toHaveLength(2);
+
+    // Secret links are scrubbed from email_outbox after sending and never put in notifications
+    const outboxBodies = await w.db.query<{ body_text: string; email_status: string }>(
+      'SELECT body_text, email_status::text AS email_status FROM email_outbox',
+    );
+    expect(outboxBodies.rows.every((r) => r.email_status === 'sent' && r.body_text === '')).toBe(true);
+    const inAppCount = Number(
+      (await w.db.query<{ count: string }>('SELECT count(*)::text AS count FROM notifications')).rows[0]!.count,
+    );
+    expect(inAppCount).toBe(0);
 
     // Deactivating an active officer immediately revokes their session
     const deactivate = await sa.agent

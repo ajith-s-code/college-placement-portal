@@ -22,8 +22,8 @@ export function ActivateAccountPage() {
       setError('This activation link is missing a token.');
       return;
     }
-    if (password.length < 10) {
-      setError('Password must be at least 10 characters long.');
+    if (password.length < 12) {
+      setError('Password must be at least 12 characters long.');
       return;
     }
     if (password !== confirmPassword) {
@@ -66,7 +66,7 @@ export function ActivateAccountPage() {
           <>
             <div>
               <label htmlFor="activate-password" className="block text-sm font-semibold text-ink">
-                Create password (10+ characters)
+                Create password (12+ characters)
               </label>
               <input
                 id="activate-password"
