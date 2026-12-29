@@ -42,6 +42,7 @@ export function AdminDepartmentsPage() {
   const [editDepartmentName, setEditDepartmentName] = useState('');
   const [editName, setEditName] = useState('');
   const [editStream, setEditStream] = useState<'aided' | 'unaided'>('unaided');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const loadDepartments = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -106,6 +107,22 @@ export function AdminDepartmentsPage() {
       setSuccess('Department updated.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update department.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    setError(null);
+    setSuccess(null);
+    setSaving(true);
+    try {
+      await apiRequest(`/api/super-admin/departments/${id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      await loadDepartments(false);
+      setSuccess('Department deleted.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete department.');
     } finally {
       setSaving(false);
     }
@@ -329,18 +346,59 @@ export function AdminDepartmentsPage() {
                                   </span>
                                 </p>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingId(dept.id);
-                                  setEditDepartmentName(dept.departmentName);
-                                  setEditName(dept.name);
-                                  setEditStream(dept.stream);
-                                }}
-                                className="min-h-[38px] w-fit shrink-0 rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
-                              >
-                                Edit
-                              </button>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    setEditingId(dept.id);
+                                    setEditDepartmentName(dept.departmentName);
+                                    setEditName(dept.name);
+                                    setEditStream(dept.stream);
+                                  }}
+                                  className="min-h-[38px] w-fit shrink-0 rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingId(null);
+                                    setConfirmDeleteId(dept.id);
+                                  }}
+                                  className="min-h-[38px] w-fit shrink-0 rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {confirmDeleteId === dept.id && (
+                            <div className="mt-3 flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                              <p className="text-sm text-ink">
+                                Delete <strong>{cleanCourse}</strong> ({group.label})? It will be
+                                hidden from course lists while past records remain intact. Deletion
+                                is blocked if active students or Staff Coordinators are still
+                                assigned.
+                              </p>
+                              <div className="flex shrink-0 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => void handleDelete(dept.id)}
+                                  className="min-h-[38px] rounded-[2px] bg-red px-3 py-1 text-sm font-semibold text-paper hover:opacity-90 disabled:opacity-60"
+                                >
+                                  Confirm delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
                             </div>
                           )}
                         </li>

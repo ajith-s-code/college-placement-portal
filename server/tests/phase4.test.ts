@@ -599,7 +599,7 @@ describe('preparation materials CRUD and search', () => {
     expect((await stu.agent.get(`/api/files/${prepFileId}`)).status).toBe(200);
     expect((await request(w.app).get(`/api/files/${prepFileId}`)).status).toBe(401);
 
-    // Delete file material cleanly
+    // Soft-delete prep material: hidden from Prep list, preserved in DB/storage for history
     expect(
       (
         await off.agent
@@ -607,7 +607,9 @@ describe('preparation materials CRUD and search', () => {
           .set('X-CSRF-Token', off.csrf)
       ).status,
     ).toBe(200);
-    expect((await stu.agent.get(`/api/files/${prepFileId}`)).status).toBe(404);
+    expect((await stu.agent.get('/api/prep?q=formulas')).body.items).toHaveLength(0);
+    expect((await stu.agent.get(`/api/prep/${fileRes.body.material.id}`)).status).toBe(404);
+    expect((await stu.agent.get(`/api/files/${prepFileId}`)).status).toBe(200);
   });
 });
 

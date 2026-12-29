@@ -72,12 +72,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          d.code AS department_code,
          d.name AS department_name,
          d.stream::text AS department_stream,
-         (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active) AS total_students,
+         (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active AND u.deleted_at IS NULL) AS total_students,
          (
            SELECT count(*)::text
            FROM drives dr
            JOIN drive_departments dd ON dd.drive_id = dr.id
-           WHERE dd.department_id = d.id AND dr.status = 'published' AND dr.deadline >= now()
+           WHERE dd.department_id = d.id AND dr.status = 'published' AND dr.deadline >= now() AND dr.deleted_at IS NULL
          ) AS open_drives,
          (
            SELECT count(*)::text
@@ -119,7 +119,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       `SELECT count(*)::text AS count
        FROM drives d
        JOIN drive_departments dd ON dd.drive_id = d.id
-       WHERE dd.department_id = $1 AND d.status <> 'draft'`,
+       WHERE dd.department_id = $1 AND d.status <> 'draft' AND d.deleted_at IS NULL`,
       [deptId],
     );
 
@@ -159,7 +159,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
        FROM drives d
        JOIN drive_departments dd ON dd.drive_id = d.id
        JOIN companies c ON c.id = d.company_id
-       WHERE dd.department_id = $1 AND d.status <> 'draft'
+       WHERE dd.department_id = $1 AND d.status <> 'draft' AND d.deleted_at IS NULL
        ORDER BY d.deadline DESC
        LIMIT $2 OFFSET $3`,
       [deptId, pagination.limit, pagination.offset],
@@ -356,8 +356,8 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
                ) ORDER BY dr.round_no
              )
              FROM drive_rounds dr
-             LEFT JOIN round_results rr ON rr.round_id = dr.id AND rr.application_id = a.id
-             WHERE dr.drive_id = a.drive_id
+             LEFT JOIN round_results rr ON rr.round_id = dr.id AND rr.application_id = a.id AND rr.deleted_at IS NULL
+             WHERE dr.drive_id = a.drive_id AND dr.deleted_at IS NULL
            ),
            '[]'::json
          ) AS rounds
@@ -396,7 +396,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
     const filter =
       rawFilter === 'never_signed_in' || rawFilter === 'not_registered' ? rawFilter : 'all';
 
-    const conditions = ["u.role = 'student'", 'u.department_id = $1'];
+    const conditions = ["u.role = 'student'", 'u.department_id = $1', 'u.deleted_at IS NULL'];
     const values: unknown[] = [deptId];
 
     if (searchQuery) {
@@ -526,7 +526,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          sp.arrears
        FROM users u
        JOIN student_profiles sp ON sp.user_id = u.id
-       WHERE u.id = $1 AND u.role = 'student'`,
+       WHERE u.id = $1 AND u.role = 'student' AND u.deleted_at IS NULL`,
       [studentId],
     );
     const student = studentRes.rows[0];

@@ -139,7 +139,7 @@ export async function validateStudentCsv(
     id: number;
     name: string;
     stream: 'aided' | 'unaided';
-  }>('SELECT id, name, stream::text AS stream FROM departments');
+  }>('SELECT id, name, stream::text AS stream FROM departments WHERE deleted_at IS NULL');
 
   const deptByCourseAndStream = new Map<string, { id: number; name: string; stream: 'aided' | 'unaided' }>();
   for (const d of deptRes.rows) {
@@ -153,7 +153,10 @@ export async function validateStudentCsv(
   const existingRoleByEmail = new Map(existingUsersRes.rows.map((u) => [u.email, u.role]));
 
   const existingRegsRes = await client.query<{ register_no: string }>(
-    'SELECT upper(register_no) AS register_no FROM student_profiles',
+    `SELECT upper(sp.register_no) AS register_no
+     FROM student_profiles sp
+     JOIN users u ON u.id = sp.user_id
+     WHERE u.deleted_at IS NULL`,
   );
   const existingRegs = new Set(existingRegsRes.rows.map((r) => r.register_no));
 

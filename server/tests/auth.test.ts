@@ -678,7 +678,7 @@ describe('server-side RBAC matrix and department isolation', () => {
 
     // Super Admin
     expect((await sa.get('/api/super-admin/departments')).status).toBe(200);
-    expect((await sa.get('/api/officer/drives')).status).toBe(403);
+    expect((await sa.get('/api/officer/drives')).status).toBe(200);
     expect((await sa.get('/api/coordinator/overview')).status).toBe(403);
     expect((await sa.get('/api/student/profile')).status).toBe(403);
 

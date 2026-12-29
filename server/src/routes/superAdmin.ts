@@ -8,7 +8,9 @@ import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { enqueueNotification } from '../notifications/enqueue.js';
 import { enqueueOutboxEmail } from '../notifications/outbox.js';
+import { recalculateApplicationsForDrive } from '../results/engine.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
@@ -61,14 +63,73 @@ const createStaffSchema = z
 const updateStaffSchema = z
   .object({
     name: z.string().trim().min(2).max(120).optional(),
+    email: z.string().trim().toLowerCase().email().max(254).optional(),
     isActive: z.boolean().optional(),
     departmentId: z.number().int().positive().optional(),
   })
   .strict()
   .refine(
-    (val) => val.name !== undefined || val.isActive !== undefined || val.departmentId !== undefined,
+    (val) =>
+      val.name !== undefined ||
+      val.email !== undefined ||
+      val.isActive !== undefined ||
+      val.departmentId !== undefined,
     { message: 'Provide at least one field to update.' },
   );
+
+const createStudentSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    email: z.string().trim().toLowerCase().email().max(254),
+    registerNo: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .min(3)
+      .max(40)
+      .regex(/^[A-Z0-9_-]+$/, 'Register number may contain only letters, numbers, _ and -.'),
+    departmentId: z.number().int().positive(),
+    batchYear: z.number().int().min(2000).max(2100),
+    cgpa: z
+      .number()
+      .min(0)
+      .max(10)
+      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
+        message: 'CGPA can have at most 2 decimal places.',
+      }),
+    arrears: z.number().int().min(0).max(100).default(0),
+  })
+  .strict();
+
+const updateStudentSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    email: z.string().trim().toLowerCase().email().max(254).optional(),
+    registerNo: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .min(3)
+      .max(40)
+      .regex(/^[A-Z0-9_-]+$/, 'Register number may contain only letters, numbers, _ and -.')
+      .optional(),
+    departmentId: z.number().int().positive().optional(),
+    batchYear: z.number().int().min(2000).max(2100).optional(),
+    cgpa: z
+      .number()
+      .min(0)
+      .max(10)
+      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
+        message: 'CGPA can have at most 2 decimal places.',
+      })
+      .optional(),
+    arrears: z.number().int().min(0).max(100).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.values(v).some((x) => x !== undefined), {
+    message: 'Provide at least one field to update.',
+  });
 
 export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   const router = Router();
@@ -78,7 +139,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   router.get('/departments', async (req, res) => {
     const pagination = parsePagination(req.query);
     const totalRes = await deps.db.query<{ count: string }>(
-      'SELECT count(*)::text AS count FROM departments',
+      'SELECT count(*)::text AS count FROM departments WHERE deleted_at IS NULL',
     );
     const itemsRes = await deps.db.query<{
       id: number;
@@ -98,6 +159,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
            SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role = 'coordinator' AND u.is_active AND u.deleted_at IS NULL
          ) AS has_active_coordinator
        FROM departments d
+       WHERE d.deleted_at IS NULL
        ORDER BY d.stream ASC, d.department_name ASC, d.name ASC
        LIMIT $1 OFFSET $2`,
       [pagination.limit, pagination.offset],
@@ -236,19 +298,65 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       res.status(200).json({ department: updated });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
-        throw new AppError(409, 'A department with that course name already exists.');
+        throw new AppError(409, 'A course with that name and stream already exists.');
       }
       throw err;
     }
   });
 
-  // Staff: Officers ('admin') and Coordinators ('coordinator')
+  router.delete('/departments/:id', async (req, res) => {
+    const id = parsePositiveIntId(req.params.id, 'department ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const deptRes = await client.query<{ id: number; name: string; stream: string }>(
+        'SELECT id, name, stream::text AS stream FROM departments WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
+        [id],
+      );
+      const dept = deptRes.rows[0];
+      if (!dept) {
+        throw new AppError(404, 'Department not found.');
+      }
+
+      const activeMembersRes = await client.query<{ students: string; staff: string }>(
+        `SELECT
+           (SELECT count(*)::text FROM users WHERE department_id = $1 AND role = 'student' AND is_active AND deleted_at IS NULL) AS students,
+           (SELECT count(*)::text FROM users WHERE department_id = $1 AND role = 'coordinator' AND is_active AND deleted_at IS NULL) AS staff`,
+        [id],
+      );
+      const activeStudents = Number(activeMembersRes.rows[0]!.students);
+      const activeStaff = Number(activeMembersRes.rows[0]!.staff);
+      if (activeStudents > 0 || activeStaff > 0) {
+        throw new AppError(
+          409,
+          `Cannot delete this department while it has ${activeStudents} active student(s) and ${activeStaff} active Staff Coordinator(s). Move them to another course first.`,
+        );
+      }
+
+      await client.query('UPDATE departments SET deleted_at = now() WHERE id = $1', [id]);
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'department.deleted',
+        details: { departmentId: id, name: dept.name, stream: dept.stream },
+      });
+    });
+
+    res.status(200).json({ message: 'Department deleted.' });
+  });
+
+  // Staff: Super Admins ('super_admin'), Officers ('admin'), and Staff Coordinators ('coordinator')
   router.get('/staff', async (req, res) => {
     const pagination = parsePagination(req.query);
-    const roleFilter = req.query.role === 'admin' || req.query.role === 'coordinator' ? req.query.role : null;
-    const deptFilter = req.query.departmentId ? parsePositiveIntId(req.query.departmentId, 'department ID') : null;
+    const roleFilter =
+      req.query.role === 'super_admin' ||
+      req.query.role === 'admin' ||
+      req.query.role === 'coordinator'
+        ? req.query.role
+        : null;
+    const deptFilter = req.query.departmentId
+      ? parsePositiveIntId(req.query.departmentId, 'department ID')
+      : null;
 
-    const conditions = ["u.role IN ('admin', 'coordinator')", 'u.deleted_at IS NULL'];
+    const conditions = ["u.role IN ('super_admin', 'admin', 'coordinator')", 'u.deleted_at IS NULL'];
     const values: unknown[] = [];
 
     if (roleFilter) {
@@ -432,7 +540,8 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         }>(
           `SELECT id::text AS id, name, email, role::text AS role, department_id, is_active
            FROM users
-           WHERE id = $1 AND role IN ('admin', 'coordinator') AND deleted_at IS NULL`,
+           WHERE id = $1 AND role IN ('super_admin', 'admin', 'coordinator') AND deleted_at IS NULL
+           FOR UPDATE`,
           [targetId],
         );
         const existing = existingRes.rows[0];
@@ -440,13 +549,31 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           throw new AppError(404, 'Staff account not found.');
         }
 
+        if (existing.id === req.auth!.user.id && input.isActive === false) {
+          throw new AppError(400, 'You cannot deactivate your own account.');
+        }
+
+        if (
+          existing.role === 'super_admin' &&
+          existing.is_active &&
+          input.isActive === false
+        ) {
+          const countRes = await client.query<{ count: string }>(
+            "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND is_active AND deleted_at IS NULL",
+          );
+          if (Number(countRes.rows[0]!.count) <= 1) {
+            throw new AppError(400, 'Cannot deactivate the last active Super Admin account.');
+          }
+        }
+
         if (input.departmentId !== undefined && existing.role !== 'coordinator') {
           throw new AppError(400, 'Only Staff Coordinators can be assigned to a course.');
         }
         if (input.departmentId !== undefined) {
-          const deptCheck = await client.query('SELECT 1 FROM departments WHERE id = $1', [
-            input.departmentId,
-          ]);
+          const deptCheck = await client.query(
+            'SELECT 1 FROM departments WHERE id = $1 AND deleted_at IS NULL',
+            [input.departmentId],
+          );
           if (!deptCheck.rows[0]) {
             throw new AppError(404, 'Department not found.');
           }
@@ -456,26 +583,79 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         const nextActive = input.isActive ?? existing.is_active;
         const nextDept =
           existing.role === 'coordinator' ? (input.departmentId ?? existing.department_id) : null;
+        const emailChanged =
+          input.email !== undefined && input.email.toLowerCase() !== existing.email.toLowerCase();
+        const nextEmail = emailChanged ? input.email! : existing.email;
 
-        const result = await client.query<{
+        let resultRow: {
           id: string;
           name: string;
           email: string;
-          role: 'admin' | 'coordinator';
+          role: 'super_admin' | 'admin' | 'coordinator';
           department_id: number | null;
           is_active: boolean;
-        }>(
-          `UPDATE users
-           SET name = $2, is_active = $3, department_id = $4
-           WHERE id = $1
-           RETURNING id::text AS id, name, email, role::text AS role, department_id, is_active`,
-          [targetId, nextName, nextActive, nextDept],
-        );
-
+        };
         let revokedSessions = 0;
-        if (!nextActive && existing.is_active) {
+
+        if (emailChanged) {
+          const unusableHash = await hashPassword(generateOpaqueToken(32));
+          const result = await client.query<typeof resultRow>(
+            `UPDATE users
+             SET name = $2, email = $3, is_active = $4, department_id = $5,
+                 password_hash = $6, activated_at = NULL, must_change_password = TRUE,
+                 failed_logins = 0, locked_until = NULL
+             WHERE id = $1
+             RETURNING id::text AS id, name, email, role::text AS role, department_id, is_active`,
+            [targetId, nextName, nextEmail, nextActive, nextDept, unusableHash],
+          );
+          resultRow = result.rows[0]!;
           revokedSessions = await revokeAllUserSessions(client, targetId);
+          await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [targetId]);
+          await client.query(
+            'DELETE FROM email_change_requests WHERE user_id = $1 AND confirmed_at IS NULL',
+            [targetId],
+          );
+
+          if (nextActive) {
+            const token = await issueAuthToken(client, {
+              userId: targetId,
+              purpose: 'account_activation',
+              ttlMinutes: deps.authTokenExpiryHours * 60,
+            });
+            const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+            await enqueueOutboxEmail(client, {
+              to: nextEmail,
+              subject: 'Activate your updated Placement Portal account',
+              text: [
+                `Hello ${nextName},`,
+                '',
+                'Your email address on the College Placement Portal was updated by a Super Admin.',
+                'Your previous sessions and links have been cancelled. Use this single-use link to set a new password and activate your account:',
+                activateUrl,
+                '',
+                `This link expires in ${deps.authTokenExpiryHours} hours.`,
+              ].join('\n'),
+            });
+          }
+        } else {
+          const result = await client.query<typeof resultRow>(
+            `UPDATE users
+             SET name = $2, is_active = $3, department_id = $4
+             WHERE id = $1
+             RETURNING id::text AS id, name, email, role::text AS role, department_id, is_active`,
+            [targetId, nextName, nextActive, nextDept],
+          );
+          resultRow = result.rows[0]!;
+          if (!nextActive && existing.is_active) {
+            revokedSessions = await revokeAllUserSessions(client, targetId);
+          }
         }
+
+        const changes: Record<string, unknown> = {};
+        if (nextName !== existing.name) changes.name = { from: existing.name, to: nextName };
+        if (emailChanged) changes.email = { from: existing.email, to: nextEmail };
+        if (nextActive !== existing.is_active) changes.isActive = { from: existing.is_active, to: nextActive };
+        if (nextDept !== existing.department_id) changes.departmentId = { from: existing.department_id, to: nextDept };
 
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
@@ -483,13 +663,12 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           details: {
             targetUserId: targetId,
             role: existing.role,
-            isActive: nextActive,
-            departmentId: nextDept,
+            changes,
             revokedSessions,
           },
         });
 
-        return result.rows[0]!;
+        return resultRow;
       });
 
       res.status(200).json({
@@ -504,7 +683,10 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
-        throw new AppError(409, 'This course already has an active Staff Coordinator.');
+        throw new AppError(
+          409,
+          'Email is already in use, or this course already has an active Staff Coordinator.',
+        );
       }
       throw err;
     }
@@ -514,6 +696,10 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   // for reuse while keeping their user ID, past records, and audit log intact.
   router.delete('/staff/:id', async (req, res) => {
     const targetId = parseBigIntIdString(req.params.id, 'staff ID');
+
+    if (targetId === req.auth!.user.id) {
+      throw new AppError(400, 'You cannot delete your own account.');
+    }
 
     await deps.db.withTransaction(async (client) => {
       const existingRes = await client.query<{
@@ -525,13 +711,27 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       }>(
         `SELECT id::text AS id, name, email, role::text AS role, is_active
          FROM users
-         WHERE id = $1 AND role IN ('admin', 'coordinator') AND deleted_at IS NULL
+         WHERE id = $1 AND role IN ('super_admin', 'admin', 'coordinator') AND deleted_at IS NULL
          FOR UPDATE`,
         [targetId],
       );
       const existing = existingRes.rows[0];
       if (!existing) {
         throw new AppError(404, 'Staff account not found.');
+      }
+      if (existing.role === 'super_admin') {
+        const countRes = await client.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND is_active AND deleted_at IS NULL",
+        );
+        if (Number(countRes.rows[0]!.count) <= 1 && existing.is_active) {
+          throw new AppError(400, 'Cannot delete the last Super Admin account.');
+        }
+        const totalSuperAdmins = await client.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND deleted_at IS NULL",
+        );
+        if (Number(totalSuperAdmins.rows[0]!.count) <= 1) {
+          throw new AppError(400, 'Cannot delete the last Super Admin account.');
+        }
       }
       if (existing.is_active) {
         throw new AppError(400, 'Deactivate this staff account before deleting it.');
@@ -619,7 +819,551 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     res.status(200).json({ message: 'Activation link sent.' });
   });
 
-  // Audit logs
+  // --- Students (Super Admin direct create/view/update/delete) ---
+  router.get('/students', async (req, res) => {
+    const pagination = parsePagination(req.query);
+    const search = typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
+    const deptFilter = req.query.departmentId
+      ? parsePositiveIntId(req.query.departmentId, 'department ID')
+      : null;
+
+    const conditions = ["u.role = 'student'", 'u.deleted_at IS NULL'];
+    const values: unknown[] = [];
+    if (deptFilter !== null) {
+      values.push(deptFilter);
+      conditions.push(`u.department_id = $${values.length}`);
+    }
+    if (search) {
+      values.push(`%${search}%`);
+      conditions.push(
+        `(u.name ILIKE $${values.length} OR u.email ILIKE $${values.length} OR sp.register_no ILIKE $${values.length})`,
+      );
+    }
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+    const totalRes = await deps.db.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       ${whereClause}`,
+      values,
+    );
+
+    values.push(pagination.limit, pagination.offset);
+    const rowsRes = await deps.db.query<{
+      id: string;
+      name: string;
+      email: string;
+      register_no: string;
+      department_id: number;
+      department_name: string;
+      department_stream: 'aided' | 'unaided';
+      batch_year: number;
+      cgpa: string;
+      arrears: number;
+      is_active: boolean;
+      activated_at: string | null;
+      last_login_at: string | null;
+      resume_file_id: string | null;
+    }>(
+      `SELECT
+         u.id::text AS id,
+         u.name,
+         u.email,
+         sp.register_no,
+         u.department_id,
+         d.name AS department_name,
+         d.stream::text AS department_stream,
+         sp.batch_year,
+         sp.cgpa::text AS cgpa,
+         sp.arrears,
+         u.is_active,
+         u.activated_at::text AS activated_at,
+         u.last_login_at::text AS last_login_at,
+         sp.resume_file_id::text AS resume_file_id
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       JOIN departments d ON d.id = u.department_id
+       ${whereClause}
+       ORDER BY sp.batch_year DESC, sp.register_no ASC
+       LIMIT $${values.length - 1} OFFSET $${values.length}`,
+      values,
+    );
+
+    res.status(200).json(
+      buildPaginated(
+        rowsRes.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          email: r.email,
+          registerNo: r.register_no,
+          departmentId: r.department_id,
+          departmentName: r.department_name,
+          departmentStream: r.department_stream,
+          batchYear: r.batch_year,
+          cgpa: Number(r.cgpa),
+          arrears: r.arrears,
+          isActive: r.is_active,
+          activatedAt: r.activated_at,
+          lastLoginAt: r.last_login_at,
+          resumeFileId: r.resume_file_id,
+        })),
+        Number(totalRes.rows[0]!.count),
+        pagination,
+      ),
+    );
+  });
+
+  router.post('/students', async (req, res) => {
+    const input = createStudentSchema.parse(req.body);
+    const unusableHash = await hashPassword(generateOpaqueToken(32));
+
+    try {
+      const created = await deps.db.withTransaction(async (client) => {
+        const deptCheck = await client.query(
+          'SELECT 1 FROM departments WHERE id = $1 AND deleted_at IS NULL',
+          [input.departmentId],
+        );
+        if (!deptCheck.rows[0]) {
+          throw new AppError(404, 'Course not found.');
+        }
+
+        const userRes = await client.query<{ id: string }>(
+          `INSERT INTO users (
+             name, email, password_hash, role, department_id,
+             must_change_password, is_active, activated_at
+           )
+           VALUES ($1, $2, $3, 'student', $4, TRUE, TRUE, NULL)
+           RETURNING id::text AS id`,
+          [input.name, input.email, unusableHash, input.departmentId],
+        );
+        const userId = userRes.rows[0]!.id;
+
+        await client.query(
+          `INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [userId, input.registerNo, input.batchYear, input.cgpa.toFixed(2), input.arrears],
+        );
+
+        const token = await issueAuthToken(client, {
+          userId,
+          purpose: 'account_activation',
+          ttlMinutes: deps.authTokenExpiryHours * 60,
+        });
+        const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+        await enqueueOutboxEmail(client, {
+          to: input.email,
+          subject: 'Activate your Placement Portal student account',
+          text: [
+            `Hello ${input.name},`,
+            '',
+            'Your student account has been created on the College Placement Portal.',
+            'Use the single-use link below to set your password and activate your account:',
+            activateUrl,
+            '',
+            `This link expires in ${deps.authTokenExpiryHours} hours.`,
+          ].join('\n'),
+        });
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'student.created',
+          details: {
+            studentId: userId,
+            registerNo: input.registerNo,
+            departmentId: input.departmentId,
+            batchYear: input.batchYear,
+            cgpa: input.cgpa,
+            arrears: input.arrears,
+          },
+        });
+
+        return { id: userId };
+      });
+
+      res.status(201).json({ student: { id: created.id, ...input } });
+    } catch (err) {
+      if (getPgErrorCode(err) === '23505') {
+        throw new AppError(409, 'Email address or register number is already in use.');
+      }
+      throw err;
+    }
+  });
+
+  router.patch('/students/:id', async (req, res) => {
+    const studentId = parseBigIntIdString(req.params.id, 'student ID');
+    const input = updateStudentSchema.parse(req.body);
+
+    try {
+      const updated = await deps.db.withTransaction(async (client) => {
+        const existingRes = await client.query<{
+          id: string;
+          name: string;
+          email: string;
+          department_id: number;
+          is_active: boolean;
+          register_no: string;
+          batch_year: number;
+          cgpa: string;
+          arrears: number;
+        }>(
+          `SELECT
+             u.id::text AS id,
+             u.name,
+             u.email,
+             u.department_id,
+             u.is_active,
+             sp.register_no,
+             sp.batch_year,
+             sp.cgpa::text AS cgpa,
+             sp.arrears
+           FROM users u
+           JOIN student_profiles sp ON sp.user_id = u.id
+           WHERE u.id = $1 AND u.role = 'student' AND u.deleted_at IS NULL
+           FOR UPDATE`,
+          [studentId],
+        );
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          throw new AppError(404, 'Student not found.');
+        }
+
+        if (input.departmentId !== undefined) {
+          const deptCheck = await client.query(
+            'SELECT 1 FROM departments WHERE id = $1 AND deleted_at IS NULL',
+            [input.departmentId],
+          );
+          if (!deptCheck.rows[0]) {
+            throw new AppError(404, 'Course not found.');
+          }
+        }
+
+        const nextName = input.name ?? existing.name;
+        const emailChanged =
+          input.email !== undefined && input.email.toLowerCase() !== existing.email.toLowerCase();
+        const nextEmail = emailChanged ? input.email! : existing.email;
+        const nextDept = input.departmentId ?? existing.department_id;
+        const nextActive = input.isActive ?? existing.is_active;
+        const nextReg = input.registerNo ?? existing.register_no;
+        const nextBatch = input.batchYear ?? existing.batch_year;
+        const prevCgpa = Number(existing.cgpa);
+        const nextCgpa = input.cgpa !== undefined ? Number(input.cgpa.toFixed(2)) : prevCgpa;
+        const nextArrears = input.arrears ?? existing.arrears;
+
+        let revokedSessions = 0;
+        if (emailChanged) {
+          const unusableHash = await hashPassword(generateOpaqueToken(32));
+          await client.query(
+            `UPDATE users
+             SET name = $2, email = $3, department_id = $4, is_active = $5,
+                 password_hash = $6, activated_at = NULL, must_change_password = TRUE,
+                 failed_logins = 0, locked_until = NULL
+             WHERE id = $1`,
+            [studentId, nextName, nextEmail, nextDept, nextActive, unusableHash],
+          );
+          revokedSessions = await revokeAllUserSessions(client, studentId);
+          await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [studentId]);
+          await client.query(
+            'DELETE FROM email_change_requests WHERE user_id = $1 AND confirmed_at IS NULL',
+            [studentId],
+          );
+
+          if (nextActive) {
+            const token = await issueAuthToken(client, {
+              userId: studentId,
+              purpose: 'account_activation',
+              ttlMinutes: deps.authTokenExpiryHours * 60,
+            });
+            const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+            await enqueueOutboxEmail(client, {
+              to: nextEmail,
+              subject: 'Activate your updated Placement Portal account',
+              text: [
+                `Hello ${nextName},`,
+                '',
+                'Your email address on the College Placement Portal was updated by a Super Admin.',
+                'Your previous sessions and links have been cancelled. Use this single-use link to set a new password and activate your account:',
+                activateUrl,
+                '',
+                `This link expires in ${deps.authTokenExpiryHours} hours.`,
+              ].join('\n'),
+            });
+          }
+        } else {
+          await client.query(
+            `UPDATE users
+             SET name = $2, department_id = $3, is_active = $4
+             WHERE id = $1`,
+            [studentId, nextName, nextDept, nextActive],
+          );
+          if (!nextActive && existing.is_active) {
+            revokedSessions = await revokeAllUserSessions(client, studentId);
+          }
+        }
+
+        await client.query(
+          `UPDATE student_profiles
+           SET register_no = $2, batch_year = $3, cgpa = $4, arrears = $5
+           WHERE user_id = $1`,
+          [studentId, nextReg, nextBatch, nextCgpa.toFixed(2), nextArrears],
+        );
+
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        if (nextName !== existing.name) changes.name = { from: existing.name, to: nextName };
+        if (emailChanged) changes.email = { from: existing.email, to: nextEmail };
+        if (nextReg !== existing.register_no) changes.registerNo = { from: existing.register_no, to: nextReg };
+        if (nextDept !== existing.department_id) changes.courseId = { from: existing.department_id, to: nextDept };
+        if (nextBatch !== existing.batch_year) changes.batchYear = { from: existing.batch_year, to: nextBatch };
+        if (Math.abs(nextCgpa - prevCgpa) > 1e-6) changes.cgpa = { from: prevCgpa, to: nextCgpa };
+        if (nextArrears !== existing.arrears) changes.arrears = { from: existing.arrears, to: nextArrears };
+        if (nextActive !== existing.is_active) changes.isActive = { from: existing.is_active, to: nextActive };
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'student.updated',
+          details: {
+            studentId,
+            changes,
+            revokedSessions,
+          },
+        });
+
+        return {
+          id: studentId,
+          name: nextName,
+          email: nextEmail,
+          registerNo: nextReg,
+          departmentId: nextDept,
+          batchYear: nextBatch,
+          cgpa: nextCgpa,
+          arrears: nextArrears,
+          isActive: nextActive,
+        };
+      });
+
+      res.status(200).json({ student: updated });
+    } catch (err) {
+      if (getPgErrorCode(err) === '23505') {
+        throw new AppError(409, 'Email address or register number is already in use.');
+      }
+      throw err;
+    }
+  });
+
+  router.delete('/students/:id', async (req, res) => {
+    const studentId = parseBigIntIdString(req.params.id, 'student ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        name: string;
+        email: string;
+        register_no: string;
+      }>(
+        `SELECT u.id::text AS id, u.name, u.email, sp.register_no
+         FROM users u
+         JOIN student_profiles sp ON sp.user_id = u.id
+         WHERE u.id = $1 AND u.role = 'student' AND u.deleted_at IS NULL
+         FOR UPDATE`,
+        [studentId],
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        throw new AppError(404, 'Student not found.');
+      }
+
+      const suffix = randomBytes(8).toString('hex');
+      const tombstoneEmail = `deleted+${existing.id}+${suffix}@deleted.invalid`;
+      const tombstoneReg = `DELETED-${existing.id}-${suffix}`;
+
+      await client.query(
+        'UPDATE users SET email = $2, deleted_at = now(), is_active = FALSE WHERE id = $1',
+        [existing.id, tombstoneEmail],
+      );
+      await client.query(
+        'UPDATE student_profiles SET register_no = $2 WHERE user_id = $1',
+        [existing.id, tombstoneReg],
+      );
+      await revokeAllUserSessions(client, existing.id);
+      await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [existing.id]);
+      await client.query(
+        'DELETE FROM email_change_requests WHERE user_id = $1 AND confirmed_at IS NULL',
+        [existing.id],
+      );
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'student.deleted',
+        details: {
+          studentId: existing.id,
+          name: existing.name,
+          previousEmail: existing.email,
+          previousRegisterNo: existing.register_no,
+        },
+      });
+    });
+
+    res.status(200).json({ message: 'Student deleted. Their email and register number are now free to reuse.' });
+  });
+
+  // --- Super Admin-only deletes for companies, drives, and rounds ---
+  router.delete('/companies/:id', async (req, res) => {
+    const companyId = parseBigIntIdString(req.params.id, 'company ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const compRes = await client.query<{ id: string; name: string }>(
+        'SELECT id::text AS id, name FROM companies WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
+        [companyId],
+      );
+      const company = compRes.rows[0];
+      if (!company) {
+        throw new AppError(404, 'Company not found.');
+      }
+
+      const activeDrivesRes = await client.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM drives WHERE company_id = $1 AND deleted_at IS NULL',
+        [companyId],
+      );
+      const activeDrives = Number(activeDrivesRes.rows[0]!.count);
+      if (activeDrives > 0) {
+        throw new AppError(
+          409,
+          `Cannot delete "${company.name}" while it has ${activeDrives} active drive(s). Delete those drives first.`,
+        );
+      }
+
+      await client.query('UPDATE companies SET deleted_at = now() WHERE id = $1', [companyId]);
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'company.deleted',
+        details: { companyId, name: company.name },
+      });
+    });
+
+    res.status(200).json({ message: 'Company deleted.' });
+  });
+
+  router.delete('/drives/:id', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+
+    const notifiedStudents = await deps.db.withTransaction(async (client) => {
+      const driveRes = await client.query<{
+        id: string;
+        title: string;
+        status: string;
+        company_name: string;
+      }>(
+        `SELECT d.id::text AS id, d.title, d.status::text AS status, c.name AS company_name
+         FROM drives d
+         JOIN companies c ON c.id = d.company_id
+         WHERE d.id = $1 AND d.deleted_at IS NULL
+         FOR UPDATE`,
+        [driveId],
+      );
+      const drive = driveRes.rows[0];
+      if (!drive) {
+        throw new AppError(404, 'Drive not found.');
+      }
+
+      await client.query('UPDATE drives SET deleted_at = now() WHERE id = $1', [driveId]);
+
+      let notified = 0;
+      if (drive.status === 'published') {
+        const applicantsRes = await client.query<{ student_id: string }>(
+          `SELECT student_id::text AS student_id
+           FROM applications
+           WHERE drive_id = $1 AND status <> 'withdrawn'`,
+          [driveId],
+        );
+        for (const app of applicantsRes.rows) {
+          const sent = await enqueueNotification(client, {
+            userId: app.student_id,
+            driveId,
+            subject: `Drive removed: ${drive.company_name} — ${drive.title}`,
+            message: `The drive ${drive.company_name} — ${drive.title} has been removed by the placement office. Your past application record is preserved for history.`,
+            eventKey: `drive_deleted:${driveId}`,
+          });
+          if (sent) notified += 1;
+        }
+      }
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'drive.deleted',
+        details: {
+          driveId,
+          title: drive.title,
+          companyName: drive.company_name,
+          status: drive.status,
+          notifiedStudents: notified,
+        },
+      });
+      return notified;
+    });
+
+    res.status(200).json({
+      message:
+        notifiedStudents > 0
+          ? `Drive deleted. ${notifiedStudents} registered student(s) notified.`
+          : 'Drive deleted.',
+      notifiedStudents,
+    });
+  });
+
+  router.delete('/drives/:driveId/rounds/:roundId', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+
+    const result = await deps.db.withTransaction(async (client) => {
+      const roundRes = await client.query<{
+        id: string;
+        round_no: number;
+        name: string;
+        is_final: boolean;
+      }>(
+        `SELECT id::text AS id, round_no, name, is_final
+         FROM drive_rounds
+         WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [roundId, driveId],
+      );
+      const round = roundRes.rows[0];
+      if (!round) {
+        throw new AppError(404, 'Round not found for this drive.');
+      }
+
+      await client.query('UPDATE drive_rounds SET deleted_at = now() WHERE id = $1', [roundId]);
+      await client.query(
+        'UPDATE round_results SET deleted_at = now() WHERE round_id = $1 AND deleted_at IS NULL',
+        [roundId],
+      );
+
+      const changes = await recalculateApplicationsForDrive(client, {
+        driveId,
+        reason: `Round ${round.round_no} (${round.name}) was removed.`,
+        notifyAllChanged: true,
+      });
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'drive.round_deleted',
+        details: {
+          driveId,
+          roundId,
+          roundNo: round.round_no,
+          roundName: round.name,
+          wasFinal: round.is_final,
+          recalculatedCount: changes.length,
+        },
+      });
+
+      return { recalculatedCount: changes.length };
+    });
+
+    res.status(200).json({ message: 'Round deleted.', ...result });
+  });
+
+  // Audit logs (strictly read-only — also enforced append-only by PostgreSQL trigger)
   router.get('/audit-logs', async (req, res) => {
     const pagination = parsePagination(req.query);
     const action = typeof req.query.action === 'string' && req.query.action.trim() ? req.query.action.trim() : null;

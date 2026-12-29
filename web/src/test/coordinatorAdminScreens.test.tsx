@@ -5,6 +5,7 @@ import { AuthProvider } from '../auth/AuthContext';
 import { AdminAuditLogPage } from '../pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from '../pages/AdminDepartmentsPage';
 import { AdminStaffPage } from '../pages/AdminStaffPage';
+import { AdminStudentsPage } from '../pages/AdminStudentsPage';
 import { CoordinatorDashboardPage } from '../pages/CoordinatorDashboardPage';
 import { CoordinatorDriveDetailPage } from '../pages/CoordinatorDriveDetailPage';
 import { CoordinatorStudentsPage } from '../pages/CoordinatorStudentsPage';
@@ -415,10 +416,12 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     expect(screen.queryByLabelText(/code/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/A-CS|U-CS/)).not.toBeInTheDocument();
 
-    // Bottom mobile nav has sentence-case items
+    // Bottom mobile nav has 5 sentence-case items
     const mobileNav = screen.getByRole('navigation', { name: 'Admin navigation' });
     expect(within(mobileNav).getByText('Departments')).toBeInTheDocument();
     expect(within(mobileNav).getByText('Staff')).toBeInTheDocument();
+    expect(within(mobileNav).getByText('Students')).toBeInTheDocument();
+    expect(within(mobileNav).getByText('Placement')).toBeInTheDocument();
     expect(within(mobileNav).getByText('Activity log')).toBeInTheDocument();
 
     // Add a new Aided department using department name + course + stream
@@ -565,5 +568,69 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
     await screen.findByText('Staff account added');
     expect(requestedUrls.some((u) => u.includes('action=department.created'))).toBe(true);
+  });
+
+  it('AdminStudentsPage displays students, confirms delete naming item and effects, and hides deleted row', async () => {
+    let deleteCalls = 0;
+    let items = [
+      {
+        id: '30',
+        name: 'Divya Krishnan',
+        email: 'divya@student-fake.edu',
+        registerNo: '2026UCS301',
+        departmentId: 2,
+        departmentName: 'B.Sc. Computer Science',
+        departmentStream: 'unaided' as const,
+        batchYear: 2026,
+        cgpa: 8.4,
+        arrears: 0,
+        isActive: true,
+        activatedAt: '2027-01-10T05:30:00.000Z',
+        lastLoginAt: null,
+        resumeFileId: null,
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const auth = mockAuth('super_admin')(url);
+      if (auth) return auth;
+
+      if (url.startsWith('/api/super-admin/departments')) {
+        return jsonRes({
+          items: [{ id: 2, name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' }],
+          pagination: { page: 1, limit: 100, total: 1, totalPages: 1 },
+        });
+      }
+      if (url.startsWith('/api/super-admin/students?') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({
+          items,
+          pagination: { page: 1, limit: 25, total: items.length, totalPages: 1 },
+        });
+      }
+      if (url.endsWith('/api/super-admin/students/30') && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        items = [];
+        return jsonRes({ message: 'Student deleted.' });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/students']}>
+        <AuthProvider>
+          <AdminStudentsPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Divya Krishnan')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(deleteCalls).toBe(0);
+    expect(screen.getByText(/past applications and results will stay intact/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(await screen.findByText('Student deleted.')).toBeInTheDocument();
+    expect(deleteCalls).toBe(1);
+    expect(screen.queryByText('Divya Krishnan')).not.toBeInTheDocument();
   });
 });

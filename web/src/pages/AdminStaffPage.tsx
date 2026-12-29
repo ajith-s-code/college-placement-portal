@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
   EmptyState,
@@ -11,7 +12,7 @@ import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseInGroup, formatCourseStandalone } from '../lib/courses';
 import { formatDateTime } from '../lib/time';
 
-type RoleFilter = 'all' | 'admin' | 'coordinator';
+type RoleFilter = 'all' | 'super_admin' | 'admin' | 'coordinator';
 
 interface DepartmentOption {
   id: number;
@@ -24,7 +25,7 @@ interface StaffRow {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'coordinator';
+  role: 'super_admin' | 'admin' | 'coordinator';
   departmentId: number | null;
   departmentName: string | null;
   departmentStream: 'aided' | 'unaided' | null;
@@ -39,6 +40,7 @@ interface Paginated<T> {
 }
 
 export function AdminStaffPage() {
+  const { user: currentUser } = useAuth();
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [staffData, setStaffData] = useState<Paginated<StaffRow> | null>(null);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
@@ -56,6 +58,7 @@ export function AdminStaffPage() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [editDeptId, setEditDeptId] = useState('');
 
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
@@ -137,6 +140,9 @@ export function AdminStaffPage() {
     setBusyId(row.id);
     try {
       const payload: Record<string, unknown> = { name: editName.trim() };
+      if (editEmail.trim() && editEmail.trim().toLowerCase() !== row.email.toLowerCase()) {
+        payload.email = editEmail.trim();
+      }
       if (row.role === 'coordinator' && editDeptId) {
         payload.departmentId = Number(editDeptId);
       }
@@ -146,7 +152,11 @@ export function AdminStaffPage() {
       });
       setEditingId(null);
       await loadStaff(false);
-      setSuccess('Staff account updated.');
+      setSuccess(
+        payload.email
+          ? 'Staff account updated. Old sessions cancelled and new activation link queued.'
+          : 'Staff account updated.',
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update staff account.');
     } finally {
@@ -316,6 +326,7 @@ export function AdminStaffPage() {
           {(
             [
               { id: 'all', label: 'All' },
+              { id: 'super_admin', label: 'Super Admins' },
               { id: 'admin', label: 'Officers' },
               { id: 'coordinator', label: 'Staff Coordinators' },
             ] as const
@@ -328,8 +339,8 @@ export function AdminStaffPage() {
                 setRoleFilter(option.id);
                 setPage(1);
               }}
-              className={`min-h-[40px] px-4 py-1.5 text-sm font-semibold ${
-                idx < 2 ? 'border-r border-ink' : ''
+              className={`min-h-[40px] px-3.5 py-1.5 text-sm font-semibold ${
+                idx < 3 ? 'border-r border-ink' : ''
               } ${
                 roleFilter === option.id
                   ? 'bg-board text-paper'
@@ -368,13 +379,22 @@ export function AdminStaffPage() {
                     <li key={row.id} className="space-y-3 px-4 py-4">
                       {isEditing ? (
                         <div className="space-y-3">
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             <label className="block space-y-1">
                               <span className="text-xs font-semibold text-ink">Full name</span>
                               <input
                                 type="text"
                                 value={editName}
                                 onChange={(e) => setEditName(e.target.value)}
+                                className="min-h-[40px] w-full rounded-[2px] border border-ink bg-paper px-2.5 text-sm text-ink"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-xs font-semibold text-ink">Email</span>
+                              <input
+                                type="email"
+                                value={editEmail}
+                                onChange={(e) => setEditEmail(e.target.value)}
                                 className="min-h-[40px] w-full rounded-[2px] border border-ink bg-paper px-2.5 text-sm text-ink"
                               />
                             </label>
@@ -446,8 +466,13 @@ export function AdminStaffPage() {
                             </div>
                             <p className="text-sm text-slate-muted">{row.email}</p>
                             <p className="text-sm text-ink">
-                              {row.role === 'admin' ? 'Placement Officer' : 'Staff Coordinator'} ·{' '}
-                              {deptLabel}
+                              {row.role === 'super_admin'
+                                ? 'Super Admin'
+                                : row.role === 'admin'
+                                  ? 'Placement Officer'
+                                  : 'Staff Coordinator'}{' '}
+                              · {row.role === 'coordinator' ? deptLabel : 'All courses'}
+                              {currentUser?.id === row.id ? ' (You)' : ''}
                             </p>
                             <p className="text-xs text-slate-muted">
                               Added {formatDateTime(row.createdAt)}
@@ -460,6 +485,7 @@ export function AdminStaffPage() {
                               onClick={() => {
                                 setEditingId(row.id);
                                 setEditName(row.name);
+                                setEditEmail(row.email);
                                 setEditDeptId(row.departmentId ? String(row.departmentId) : '');
                               }}
                               className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
@@ -476,39 +502,40 @@ export function AdminStaffPage() {
                                 Resend link
                               </button>
                             )}
-                            {row.isActive ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setConfirmDeleteId(null);
-                                  setConfirmDeactivateId(row.id);
-                                }}
-                                className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
-                              >
-                                Deactivate
-                              </button>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busyId === row.id}
-                                  onClick={() => void handleToggleActive(row, true)}
-                                  className="min-h-[38px] rounded-[2px] border border-green bg-paper px-3 py-1 text-sm font-semibold text-green hover:bg-surface-alt disabled:opacity-60"
-                                >
-                                  Activate
-                                </button>
+                            {currentUser?.id !== row.id &&
+                              (row.isActive ? (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setConfirmDeactivateId(null);
-                                    setConfirmDeleteId(row.id);
+                                    setConfirmDeleteId(null);
+                                    setConfirmDeactivateId(row.id);
                                   }}
                                   className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
                                 >
-                                  Delete
+                                  Deactivate
                                 </button>
-                              </>
-                            )}
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyId === row.id}
+                                    onClick={() => void handleToggleActive(row, true)}
+                                    className="min-h-[38px] rounded-[2px] border border-green bg-paper px-3 py-1 text-sm font-semibold text-green hover:bg-surface-alt disabled:opacity-60"
+                                  >
+                                    Activate
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeactivateId(null);
+                                      setConfirmDeleteId(row.id);
+                                    }}
+                                    className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
+                                  >
+                                    Delete
+                                  </button>
+                                </>
+                              ))}
                           </div>
                         </div>
                       )}

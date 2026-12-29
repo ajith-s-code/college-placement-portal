@@ -107,20 +107,31 @@ The officer workspace is an efficient posting and results desk covering all cour
 
 ## 4. Super Admin
 
-Super Admins manage campus structure, staff access, and the activity record.
+Super Admins can create, view, update, and delete everything in the portal across 5 sections: **Departments**, **Staff**, **Students**, **Placement** (Drives, Companies, Results, Prep), and **Activity log**. Every delete asks for confirmation naming the item and what it affects. Deleted items disappear from normal lists, while past applications, results, and activity logs stay intact.
 
 ### Departments (`/admin`)
 - View courses grouped under **Aided** and **Unaided** with stream filters, student counts, and whether an active Staff Coordinator is assigned. Internal codes are hidden on every screen and generated automatically.
-- Add or edit entries using **Department name**, **Course**, and **Aided** / **Unaided**. Each department-and-course entry can have its own active Staff Coordinator.
+- Add or edit entries using **Department name**, **Course**, and **Aided** / **Unaided**. Active courses are unique on `(course name, stream)` regardless of department name so CSV imports are never ambiguous.
+- Deleting a department is blocked until all active students and Staff Coordinators are moved to another course.
 
 ### Staff accounts (`/admin/staff`)
-- Add **Placement Officers** (campus-wide) and **Staff Coordinators** (one active Staff Coordinator per course). New accounts automatically receive a single-use expiring activation link.
-- Filter by role (**All**, **Officers**, **Staff Coordinators**).
-- Edit a staff member's name or reassign a Staff Coordinator's course.
-- Click **Resend link** for active accounts still marked **Pending activation**.
-- Click **Deactivate** (and confirm) to block sign-in and immediately end all active sessions.
-- Once deactivated, click **Delete** (and confirm) to remove the account from the staff list and free their email address for reuse. Their past records and activity logs stay intact.
+- Add **Placement Officers** and **Staff Coordinators** (one active Staff Coordinator per course). New accounts receive a single-use expiring activation link.
+- Edit name, email, or course. Changing someone's email ends their sessions, cancels old links, and sends a new activation link to the new address.
+- Deactivate (and confirm) to block sign-in and end active sessions. Once deactivated, click **Delete** (and confirm) to remove them from the staff list and free their email for reuse.
+- You cannot delete your own account or the last Super Admin.
+
+### Students (`/admin/students`)
+- Create, search, and directly edit students (name, email, register number, course, batch year, CGPA, arrears, and active status). Old and new values are recorded in the activity log.
+- Changing a student's email ends their sessions, cancels old links, and sends a new activation link to the new address.
+- Deleting a student disables sign-in, frees **both** their email and register number for reuse, and keeps past applications and results intact.
+
+### Placement (`/admin/placement`)
+- Sub-tabs for **Drives** (with rounds), **Companies**, **Results**, and **Prep**.
+- A company with active drives cannot be deleted until those drives are deleted.
+- Deleting a published drive notifies registered students while keeping past application records.
+- Deleting a round or a round result hides it from active lists, keeps the record for history, recalculates affected student statuses, and notifies students.
+- Officers keep their ability to delete preparation materials and round results; all other deletes are Super Admin only.
 
 ### Activity log (`/admin/activity`)
-- Review sensitive actions (department changes, staff additions/deletions, email updates, profile change requests and decisions, sign-ins, password resets, drive updates, CSV imports, result uploads) with actor email, details, and India-time timestamps.
-- Filter by exact action name (for example `staff.deleted` or `profile_change.approved`).
+- Strictly read-only and append-only (enforced in PostgreSQL—cannot be edited or deleted). Records every create, update, and delete with actor email, old/new changes, and India-time timestamps.
+- Filter by exact action name (for example `student.updated`, `staff.deleted`, or `drive.deleted`).

@@ -200,7 +200,7 @@ async function ensureDrive(
     await client.query(
       `INSERT INTO drive_rounds (drive_id, round_no, name, is_final)
        VALUES ($1, $2, $3, $4)
-       ON CONFLICT (drive_id, round_no) DO NOTHING`,
+       ON CONFLICT (drive_id, round_no) WHERE deleted_at IS NULL DO NOTHING`,
       [driveId, round.roundNo, round.name, round.isFinal],
     );
   }

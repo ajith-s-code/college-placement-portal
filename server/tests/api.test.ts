@@ -253,13 +253,23 @@ describe('Super Admin API & access guards', () => {
     expect(deptCreate.body.department.departmentName).toBe('Electronics');
     expect(deptCreate.body.department.stream).toBe('unaided');
 
-    // Duplicate course name -> 409
+    // Same course name in a different stream (aided vs unaided) is allowed -> 201
     expect(
       (
         await sa.agent
           .post('/api/super-admin/departments')
           .set('X-CSRF-Token', sa.csrf)
           .send({ departmentName: 'Other Dept', name: 'B.Sc. Electronics', stream: 'aided' })
+      ).status,
+    ).toBe(201);
+
+    // Duplicate (course name, stream) regardless of department name -> 409
+    expect(
+      (
+        await sa.agent
+          .post('/api/super-admin/departments')
+          .set('X-CSRF-Token', sa.csrf)
+          .send({ departmentName: 'Other Dept', name: 'b.sc. electronics', stream: 'unaided' })
       ).status,
     ).toBe(409);
 
@@ -366,8 +376,10 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
     const coord = await w.login('coord.cse@fake.edu');
     const stu = await w.login('ananya@fake.edu');
 
-    // Only officer can use /api/officer/*
-    for (const s of [sa, coord, stu]) {
+    // Officer and Super Admin can use /api/officer/*; Staff Coordinator and Student refused
+    expect((await sa.agent.get('/api/officer/companies')).status).toBe(200);
+    expect((await sa.agent.get('/api/officer/drives')).status).toBe(200);
+    for (const s of [coord, stu]) {
       expect((await s.agent.get('/api/officer/companies')).status).toBe(403);
       expect((await s.agent.get('/api/officer/drives')).status).toBe(403);
     }
@@ -875,7 +887,7 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     expect(uploadRes.status).toBe(200);
     const resumeFileId = uploadRes.body.resume.fileId as string;
 
-    // Resume visibility: owner student & officer ALLOWED; other student, coordinator, super_admin REFUSED
+    // Resume visibility: owner student, officer & super_admin ALLOWED; other student & coordinator REFUSED
     const ownerDl = await stuCse1.agent.get(`/api/files/${resumeFileId}`);
     expect(ownerDl.status).toBe(200);
     expect(ownerDl.headers['x-content-type-options']).toBe('nosniff');
@@ -884,7 +896,7 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     expect((await off.agent.get(`/api/files/${resumeFileId}`)).status).toBe(200);
     expect((await stuCse2.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
     expect((await coordCse.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
-    expect((await sa.agent.get(`/api/files/${resumeFileId}`)).status).toBe(403);
+    expect((await sa.agent.get(`/api/files/${resumeFileId}`)).status).toBe(200);
     expect((await request(w.app).get(`/api/files/${resumeFileId}`)).status).toBe(401);
 
     // Drive attachment visibility: officer, targeted-dept coordinator, eligible student ALLOWED; others REFUSED
@@ -928,7 +940,7 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     expect((await coordIt.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
     expect((await stuCse1.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
     expect((await stuCse2.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
-    expect((await sa.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
+    expect((await sa.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
   });
 });
 
@@ -1077,5 +1089,209 @@ describe('Profile change requests, email confirmation, and inline PDF resume lin
     expect((await off.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(200);
     expect((await coordCse.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(403);
     expect((await coordIt.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(403);
+  });
+});
+
+describe('Super Admin manages everything with safe soft-deletes and audit trail', () => {
+  it('enforces self/last-admin guards, dept/company delete blockers, student direct edits with from/to audit, email reset flow, drive delete alerts, and soft-deleted round/result recalculation', async () => {
+    const w = await setupWorld();
+    const sa = await w.login('sa@fake.edu');
+    const off = await w.login('officer@fake.edu');
+    const stu = await w.login('ananya@fake.edu');
+
+    // Super Admin cannot delete self or deactivate last active Super Admin
+    const saId = (
+      await w.db.query<{ id: string }>("SELECT id::text AS id FROM users WHERE email = 'sa@fake.edu'")
+    ).rows[0]!.id;
+    expect(
+      (await sa.agent.delete(`/api/super-admin/staff/${saId}`).set('X-CSRF-Token', sa.csrf)).status,
+    ).toBe(400);
+    expect(
+      (
+        await sa.agent
+          .patch(`/api/super-admin/staff/${saId}`)
+          .set('X-CSRF-Token', sa.csrf)
+          .send({ isActive: false })
+      ).status,
+    ).toBe(400);
+
+    // Other roles refused on Super Admin-only delete routes
+    expect(
+      (await off.agent.delete(`/api/super-admin/departments/${w.cseId}`).set('X-CSRF-Token', off.csrf)).status,
+    ).toBe(403);
+    expect(
+      (await off.agent.delete(`/api/super-admin/students/${w.stuCse1Id}`).set('X-CSRF-Token', off.csrf)).status,
+    ).toBe(403);
+
+    // Course uniqueness is (lower(course name), stream) regardless of department name
+    const dNew = await sa.agent
+      .post('/api/super-admin/departments')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ departmentName: 'Commerce', name: 'B.Com.', stream: 'unaided' });
+    expect(dNew.status).toBe(201);
+    const bcomId = dNew.body.department.id as number;
+    expect(
+      (
+        await sa.agent
+          .post('/api/super-admin/departments')
+          .set('X-CSRF-Token', sa.csrf)
+          .send({ departmentName: 'Different Dept', name: 'b.com. (Unaided)', stream: 'unaided' })
+      ).status,
+    ).toBe(409);
+
+    // Department with active students/Staff Coordinators cannot be deleted -> 409
+    expect(
+      (await sa.agent.delete(`/api/super-admin/departments/${w.cseId}`).set('X-CSRF-Token', sa.csrf)).status,
+    ).toBe(409);
+    // Empty department deletes cleanly
+    expect(
+      (await sa.agent.delete(`/api/super-admin/departments/${bcomId}`).set('X-CSRF-Token', sa.csrf)).status,
+    ).toBe(200);
+
+    // Super Admin creates company, drive, round, registers student, sets final result -> selected
+    const compId = (
+      await sa.agent
+        .post('/api/officer/companies')
+        .set('X-CSRF-Token', sa.csrf)
+        .send({ name: 'SA Corp' })
+    ).body.company.id as string;
+
+    const driveId = (
+      await sa.agent
+        .post('/api/officer/drives')
+        .set('X-CSRF-Token', sa.csrf)
+        .send({
+          companyId: compId,
+          title: 'Analyst Role',
+          driveDate: '2027-03-10',
+          deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+          minCgpa: 7.0,
+          maxArrears: 0,
+          departmentIds: [w.cseId],
+          batchYears: [2026],
+          rounds: [{ roundNo: 1, name: 'Final Interview', isFinal: true }],
+        })
+    ).body.drive.id as string;
+
+    await sa.agent
+      .post(`/api/officer/drives/${driveId}/status`)
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ status: 'published' });
+
+    const reg = await stu.agent
+      .post(`/api/student/drives/${driveId}/register`)
+      .set('X-CSRF-Token', stu.csrf);
+    expect(reg.status).toBe(201);
+    const appId = reg.body.application.id as string;
+
+    const roundId = (
+      await w.db.query<{ id: string }>(
+        'SELECT id::text AS id FROM drive_rounds WHERE drive_id = $1 AND deleted_at IS NULL',
+        [driveId],
+      )
+    ).rows[0]!.id;
+
+    // Company with active drive cannot be deleted -> 409
+    expect(
+      (await sa.agent.delete(`/api/super-admin/companies/${compId}`).set('X-CSRF-Token', sa.csrf)).status,
+    ).toBe(409);
+
+    // Record result -> selected; then soft-delete result -> hidden, kept in DB, status recalculated, student notified
+    const setRes = await sa.agent
+      .put(`/api/officer/drives/${driveId}/rounds/${roundId}/results/${appId}`)
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ outcome: 'cleared' });
+    expect(setRes.body.result.status).toBe('selected');
+
+    const delResult = await sa.agent
+      .delete(`/api/officer/drives/${driveId}/rounds/${roundId}/results/${appId}`)
+      .set('X-CSRF-Token', sa.csrf);
+    expect(delResult.status).toBe(200);
+    expect(delResult.body.result.status).toBe('registered');
+    const keptResultRow = await w.db.query<{ deleted_at: string | null }>(
+      'SELECT deleted_at::text AS deleted_at FROM round_results WHERE round_id = $1 AND application_id = $2',
+      [roundId, appId],
+    );
+    expect(keptResultRow.rows[0]!.deleted_at).not.toBeNull();
+
+    // Deleting a published drive notifies registered students, preserves application row, and then lets company be deleted
+    const delDrive = await sa.agent
+      .delete(`/api/super-admin/drives/${driveId}`)
+      .set('X-CSRF-Token', sa.csrf);
+    expect(delDrive.status).toBe(200);
+    expect(delDrive.body.notifiedStudents).toBe(1);
+    expect(
+      (
+        await w.db.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM applications WHERE id = $1',
+          [appId],
+        )
+      ).rows[0]!.count,
+    ).toBe('1');
+    expect(
+      (await sa.agent.delete(`/api/super-admin/companies/${compId}`).set('X-CSRF-Token', sa.csrf)).status,
+    ).toBe(200);
+
+    // Super Admin edits student CGPA, arrears, course, batchYear, registerNo -> records { from, to } in audit_log
+    const editStu = await sa.agent
+      .patch(`/api/super-admin/students/${w.stuCse1Id}`)
+      .set('X-CSRF-Token', sa.csrf)
+      .send({
+        cgpa: 9.4,
+        arrears: 1,
+        departmentId: w.itId,
+        batchYear: 2027,
+        registerNo: '2027IT901',
+      });
+    expect(editStu.status).toBe(200);
+    const auditRow = await w.db.query<{ details: Record<string, Record<string, { from: unknown; to: unknown }>> }>(
+      "SELECT details FROM audit_log WHERE action = 'student.updated' ORDER BY id DESC LIMIT 1",
+    );
+    expect(auditRow.rows[0]!.details.changes).toEqual({
+      registerNo: { from: '2026CSE001', to: '2027IT901' },
+      courseId: { from: w.cseId, to: w.itId },
+      batchYear: { from: 2026, to: 2027 },
+      cgpa: { from: 8.8, to: 9.4 },
+      arrears: { from: 0, to: 1 },
+    });
+
+    // Changing student email ends their sessions, cancels old tokens, and queues activation link to new email
+    const emailEdit = await sa.agent
+      .patch(`/api/super-admin/students/${w.stuCse1Id}`)
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ email: 'ananya.sa@fake.edu' });
+    expect(emailEdit.status).toBe(200);
+    expect((await stu.agent.get('/api/student/profile')).status).toBe(401);
+    const outboxEmails = await w.db.query<{ to_email: string }>(
+      "SELECT to_email FROM email_outbox WHERE to_email = 'ananya.sa@fake.edu'",
+    );
+    expect(outboxEmails.rows).toHaveLength(1);
+
+    // Deleting student frees both email and register number for reuse while keeping past application row
+    const delStu = await sa.agent
+      .delete(`/api/super-admin/students/${w.stuCse1Id}`)
+      .set('X-CSRF-Token', sa.csrf);
+    expect(delStu.status).toBe(200);
+    const recreateStu = await sa.agent
+      .post('/api/super-admin/students')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({
+        name: 'Reused Identity',
+        email: 'ananya.sa@fake.edu',
+        registerNo: '2027IT901',
+        departmentId: w.itId,
+        batchYear: 2027,
+        cgpa: 8.0,
+        arrears: 0,
+      });
+    expect(recreateStu.status).toBe(201);
+    expect(
+      (
+        await w.db.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM applications WHERE id = $1',
+          [appId],
+        )
+      ).rows[0]!.count,
+    ).toBe('1');
   });
 });

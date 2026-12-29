@@ -160,7 +160,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       id: number;
       name: string;
       stream: 'aided' | 'unaided';
-    }>('SELECT id, name, stream::text AS stream FROM departments ORDER BY stream ASC, name ASC');
+    }>('SELECT id, name, stream::text AS stream FROM departments WHERE deleted_at IS NULL ORDER BY stream ASC, name ASC');
     res.status(200).json({ items: result.rows });
   });
 
@@ -303,9 +303,10 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         }
 
         if (requestedDepartmentId !== null) {
-          const deptCheck = await client.query('SELECT 1 FROM departments WHERE id = $1', [
-            requestedDepartmentId,
-          ]);
+          const deptCheck = await client.query(
+            'SELECT 1 FROM departments WHERE id = $1 AND deleted_at IS NULL',
+            [requestedDepartmentId],
+          );
           if (!deptCheck.rows[0]) {
             throw new AppError(404, 'Selected course not found.');
           }
@@ -658,8 +659,8 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          rr.outcome::text AS outcome
        FROM drive_rounds r
        LEFT JOIN applications a ON a.drive_id = r.drive_id AND a.student_id = $2
-       LEFT JOIN round_results rr ON rr.round_id = r.id AND rr.application_id = a.id
-       WHERE r.drive_id = $1
+       LEFT JOIN round_results rr ON rr.round_id = r.id AND rr.application_id = a.id AND rr.deleted_at IS NULL
+       WHERE r.drive_id = $1 AND r.deleted_at IS NULL
        ORDER BY r.round_no ASC`,
       [driveId, userId],
     );
@@ -752,9 +753,10 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          a.status::text AS application_status,
          a.applied_at::text AS applied_at,
          a.updated_at::text AS updated_at,
-         (a.status = 'registered' AND d.status = 'published' AND d.deadline >= now()) AS can_withdraw,
+         (a.status = 'registered' AND d.status = 'published' AND d.deleted_at IS NULL AND d.deadline >= now()) AS can_withdraw,
          (
            a.status = 'withdrawn'
+           AND d.deleted_at IS NULL
            AND d.deadline >= now()
            AND EXISTS (SELECT 1 FROM eligible_drives e WHERE e.drive_id = d.id AND e.student_id = $1)
          ) AS can_reregister,
@@ -769,8 +771,8 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
                ) ORDER BY r.round_no
              )
              FROM drive_rounds r
-             LEFT JOIN round_results rr ON rr.round_id = r.id AND rr.application_id = a.id
-             WHERE r.drive_id = d.id
+             LEFT JOIN round_results rr ON rr.round_id = r.id AND rr.application_id = a.id AND rr.deleted_at IS NULL
+             WHERE r.drive_id = d.id AND r.deleted_at IS NULL
            ),
            '[]'::json
          ) AS rounds

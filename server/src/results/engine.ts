@@ -127,7 +127,10 @@ export async function recalculateApplicationsForDrive(
        rr.outcome::text AS outcome
      FROM round_results rr
      JOIN drive_rounds dr ON dr.id = rr.round_id
-     WHERE rr.drive_id = $1 AND rr.application_id = ANY($2::bigint[])
+     WHERE rr.drive_id = $1
+       AND rr.deleted_at IS NULL
+       AND dr.deleted_at IS NULL
+       AND rr.application_id = ANY($2::bigint[])
      ORDER BY dr.round_no ASC`,
     [params.driveId, appIds],
   );
@@ -230,7 +233,7 @@ export async function previewResultsCsv(
   },
 ): Promise<ResultsCsvPreview> {
   const roundRes = await client.query<{ id: string; is_final: boolean }>(
-    'SELECT id::text AS id, is_final FROM drive_rounds WHERE id = $1 AND drive_id = $2',
+    'SELECT id::text AS id, is_final FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
     [params.roundId, params.driveId],
   );
   const round = roundRes.rows[0];
@@ -301,7 +304,9 @@ export async function previewResultsCsv(
        rr.outcome::text AS outcome
      FROM round_results rr
      JOIN drive_rounds dr ON dr.id = rr.round_id
-     WHERE rr.drive_id = $1`,
+     WHERE rr.drive_id = $1
+       AND rr.deleted_at IS NULL
+       AND dr.deleted_at IS NULL`,
     [params.driveId],
   );
   const existingByApp = new Map<string, RoundOutcomeItem[]>();

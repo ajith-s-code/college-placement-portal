@@ -44,6 +44,8 @@ const COORDINATOR_NAV: NavItem[] = [
 const ADMIN_NAV: NavItem[] = [
   { to: '/admin', label: 'Departments', icon: Building2, end: true },
   { to: '/admin/staff', label: 'Staff', icon: Users },
+  { to: '/admin/students', label: 'Students', icon: User },
+  { to: '/admin/placement', label: 'Placement', icon: Briefcase },
   { to: '/admin/activity', label: 'Activity log', icon: History },
 ];
 

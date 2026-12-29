@@ -50,16 +50,16 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
     // Strict server-side visibility checks per file purpose.
     if (file.purpose === 'student_resume') {
       const isOwnerStudent = authUser.role === 'student' && authUser.id === file.owner_id;
-      const isOfficer = authUser.role === 'admin';
-      if (!isOwnerStudent && !isOfficer) {
+      const isOfficerOrAdmin = authUser.role === 'admin' || authUser.role === 'super_admin';
+      if (!isOwnerStudent && !isOfficerOrAdmin) {
         throw new AppError(403, 'You do not have permission to download this resume.');
       }
     } else if (file.purpose === 'drive_attachment') {
       if (!file.drive_id) {
         throw new AppError(403, 'You do not have permission to download this attachment.');
       }
-      if (authUser.role === 'admin') {
-        // Officers can download any drive attachment.
+      if (authUser.role === 'admin' || authUser.role === 'super_admin') {
+        // Officers and Super Admins can download any drive attachment.
       } else if (authUser.role === 'coordinator') {
         const deptCheck = await deps.db.query(
           `SELECT 1 FROM drive_departments

@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 013 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 014 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -60,12 +60,13 @@ describe('migrations', () => {
       '011_user_last_login_at.sql',
       '012_department_name_and_staff_soft_delete.sql',
       '013_profile_and_email_change_requests.sql',
+      '014_soft_deletes_and_immutable_audit.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(13);
+    expect(second.skipped).toHaveLength(14);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -119,7 +120,43 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(13);
+    expect(result.applied).toHaveLength(14);
+  });
+
+  it('enforces append-only audit_log and (lower(course name), stream) uniqueness on active departments', async () => {
+    const db = await track(await createMigratedTestDb());
+
+    // audit_log is immutable at the database level
+    const inserted = await db.query<{ id: string }>(
+      "INSERT INTO audit_log (action, details) VALUES ('test.event', '{}'::jsonb) RETURNING id::text AS id",
+    );
+    await expect(
+      db.query("UPDATE audit_log SET action = 'tampered' WHERE id = $1", [inserted.rows[0]!.id]),
+    ).rejects.toThrow(/append-only/i);
+    await expect(
+      db.query('DELETE FROM audit_log WHERE id = $1', [inserted.rows[0]!.id]),
+    ).rejects.toThrow(/append-only/i);
+
+    // Same course name allowed across Aided & Unaided, blocked within same stream regardless of department_name
+    const d1 = (
+      await db.query<{ id: number }>(
+        "INSERT INTO departments (code, department_name, name, stream) VALUES ('A-CS1', 'Dept One', 'B.Sc. Computer Science', 'aided') RETURNING id",
+      )
+    ).rows[0]!.id;
+    await db.query(
+      "INSERT INTO departments (code, department_name, name, stream) VALUES ('U-CS1', 'Dept One', 'B.Sc. Computer Science', 'unaided')",
+    );
+    await expect(
+      db.query(
+        "INSERT INTO departments (code, department_name, name, stream) VALUES ('A-CS2', 'Different Dept', 'b.sc. computer science (Aided)', 'aided')",
+      ),
+    ).rejects.toThrow();
+
+    // Soft-deleting frees (course name, stream) for reuse
+    await db.query('UPDATE departments SET deleted_at = now() WHERE id = $1', [d1]);
+    await db.query(
+      "INSERT INTO departments (code, department_name, name, stream) VALUES ('A-CS3', 'Dept Two', 'B.Sc. Computer Science', 'aided')",
+    );
   });
 
   it('formats already-saved raw timestamps inside notifications.message to India time via migration 009', async () => {

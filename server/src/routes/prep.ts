@@ -72,7 +72,7 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
     const search =
       typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
 
-    const conditions: string[] = [];
+    const conditions: string[] = ['p.deleted_at IS NULL'];
     const values: unknown[] = [];
     if (category) {
       values.push(category);
@@ -147,7 +147,7 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
          file_id::text AS file_id,
          created_at::text AS created_at
        FROM prep_materials
-       WHERE id = $1`,
+       WHERE id = $1 AND deleted_at IS NULL`,
       [id],
     );
     const r = rowRes.rows[0];
@@ -168,8 +168,8 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
     });
   });
 
-  // Officer only: create external HTTPS link material
-  router.post('/', requireRole('admin'), async (req, res) => {
+  // Officer or Super Admin: create external HTTPS link material
+  router.post('/', requireRole('admin', 'super_admin'), async (req, res) => {
     const input = createPrepLinkSchema.parse(req.body);
 
     const created = await deps.db.withTransaction(async (client) => {
@@ -207,8 +207,8 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
     });
   });
 
-  // Officer only: upload preparation file (PDF, PNG, JPEG, DOCX, XLSX)
-  router.post('/upload', requireRole('admin'), fileUpload.single('file'), async (req, res) => {
+  // Officer or Super Admin: upload preparation file (PDF, PNG, JPEG, DOCX, XLSX)
+  router.post('/upload', requireRole('admin', 'super_admin'), fileUpload.single('file'), async (req, res) => {
     const meta = createPrepFileMetaSchema.parse(req.body);
     const validated = validateUploadedFile({
       file: req.file,
@@ -276,7 +276,7 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
     }
   });
 
-  router.patch('/:id', requireRole('admin'), async (req, res) => {
+  router.patch('/:id', requireRole('admin', 'super_admin'), async (req, res) => {
     const id = parseBigIntIdString(req.params.id, 'material ID');
     const input = updatePrepSchema.parse(req.body);
 
@@ -289,7 +289,7 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
         file_id: string | null;
       }>(
         `SELECT id::text AS id, title, category::text AS category, content_url, file_id::text AS file_id
-         FROM prep_materials WHERE id = $1`,
+         FROM prep_materials WHERE id = $1 AND deleted_at IS NULL`,
         [id],
       );
       const existing = existingRes.rows[0];
@@ -329,18 +329,12 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
     res.status(200).json({ material: updated });
   });
 
-  router.delete('/:id', requireRole('admin'), async (req, res) => {
+  router.delete('/:id', requireRole('admin', 'super_admin'), async (req, res) => {
     const id = parseBigIntIdString(req.params.id, 'material ID');
 
-    const storageKey = await deps.db.withTransaction(async (client) => {
-      const existingRes = await client.query<{
-        file_id: string | null;
-        storage_key: string | null;
-      }>(
-        `SELECT p.file_id::text AS file_id, sf.storage_key
-         FROM prep_materials p
-         LEFT JOIN stored_files sf ON sf.id = p.file_id
-         WHERE p.id = $1`,
+    await deps.db.withTransaction(async (client) => {
+      const existingRes = await client.query<{ title: string }>(
+        'SELECT title FROM prep_materials WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
         [id],
       );
       const existing = existingRes.rows[0];
@@ -348,23 +342,15 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
         throw new AppError(404, 'Preparation material not found.');
       }
 
-      await client.query('DELETE FROM prep_materials WHERE id = $1', [id]);
-      if (existing.file_id) {
-        await client.query('DELETE FROM stored_files WHERE id = $1', [existing.file_id]);
-      }
+      // Soft-delete so history and stored file records remain intact.
+      await client.query('UPDATE prep_materials SET deleted_at = now() WHERE id = $1', [id]);
 
       await writeAuditLog(client, {
         actorId: req.auth!.user.id,
         action: 'prep.deleted',
-        details: { materialId: id },
+        details: { materialId: id, title: existing.title },
       });
-
-      return existing.storage_key;
     });
-
-    if (storageKey) {
-      await deps.storage.delete(storageKey);
-    }
 
     res.status(200).json({ message: 'Preparation material deleted.' });
   });

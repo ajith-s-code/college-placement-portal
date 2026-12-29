@@ -147,7 +147,7 @@ function validateRoundList(rounds: Array<{ roundNo: number; name: string; isFina
 
 export function createOfficerRouter(deps: OfficerRouterDeps): Router {
   const router = Router();
-  router.use(requirePasswordChanged, requireRole('admin'));
+  router.use(requirePasswordChanged, requireRole('admin', 'super_admin'));
 
   const attachmentUpload = multer({
     storage: multer.memoryStorage(),
@@ -167,7 +167,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       name: string;
       stream: 'aided' | 'unaided';
     }>(
-      'SELECT id, code, name, stream::text AS stream FROM departments ORDER BY stream ASC, code ASC',
+      'SELECT id, name, stream::text AS stream FROM departments WHERE deleted_at IS NULL ORDER BY stream ASC, name ASC',
     );
     res.status(200).json({ items: rowsRes.rows });
   });
@@ -177,12 +177,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     const pagination = parsePagination(req.query);
     const search = typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
 
+    const conditions: string[] = ['c.deleted_at IS NULL'];
     const values: unknown[] = [];
-    let whereClause = '';
     if (search) {
       values.push(`%${search}%`);
-      whereClause = `WHERE c.name ILIKE $${values.length}`;
+      conditions.push(`c.name ILIKE $${values.length}`);
     }
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const totalRes = await deps.db.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM companies c ${whereClause}`,
@@ -200,7 +201,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          c.id::text AS id,
          c.name,
          c.website,
-         (SELECT count(*)::text FROM drives d WHERE d.company_id = c.id) AS drive_count
+         (SELECT count(*)::text FROM drives d WHERE d.company_id = c.id AND d.deleted_at IS NULL) AS drive_count
        FROM companies c
        ${whereClause}
        ORDER BY c.name ASC
@@ -253,7 +254,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     try {
       const company = await deps.db.withTransaction(async (client) => {
         const existingRes = await client.query<{ id: string; name: string; website: string | null }>(
-          'SELECT id::text AS id, name, website FROM companies WHERE id = $1',
+          'SELECT id::text AS id, name, website FROM companies WHERE id = $1 AND deleted_at IS NULL',
           [id],
         );
         if (!existingRes.rows[0]) {
@@ -293,15 +294,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         ? req.query.status
         : null;
 
+    const conditions: string[] = ['d.deleted_at IS NULL', 'c.deleted_at IS NULL'];
     const values: unknown[] = [];
-    let whereClause = '';
     if (statusFilter) {
       values.push(statusFilter);
-      whereClause = `WHERE d.status = $${values.length}::drive_status`;
+      conditions.push(`d.status = $${values.length}::drive_status`);
     }
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const totalRes = await deps.db.query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM drives d ${whereClause}`,
+      `SELECT count(*)::text AS count FROM drives d JOIN companies c ON c.id = d.company_id ${whereClause}`,
       values,
     );
 
@@ -397,7 +399,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.status::text AS status
        FROM drives d
        JOIN companies c ON c.id = d.company_id
-       WHERE d.id = $1`,
+       WHERE d.id = $1 AND d.deleted_at IS NULL`,
       [driveId],
     );
     const d = driveRes.rows[0];
@@ -421,7 +423,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       deps.db.query<{ id: string; round_no: number; name: string; is_final: boolean }>(
         `SELECT id::text AS id, round_no, name, is_final
          FROM drive_rounds
-         WHERE drive_id = $1
+         WHERE drive_id = $1 AND deleted_at IS NULL
          ORDER BY round_no ASC`,
         [driveId],
       ),
@@ -436,10 +438,11 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         `SELECT count(*)::text AS count
          FROM drives dr
          JOIN drive_departments dd ON dd.drive_id = dr.id
-         JOIN users u ON u.department_id = dd.department_id AND u.role = 'student' AND u.is_active
+         JOIN users u ON u.department_id = dd.department_id AND u.role = 'student' AND u.is_active AND u.deleted_at IS NULL
          JOIN student_profiles s ON s.user_id = u.id
          JOIN drive_batches b ON b.drive_id = dr.id AND b.batch_year = s.batch_year
          WHERE dr.id = $1
+           AND dr.deleted_at IS NULL
            AND s.cgpa >= dr.min_cgpa
            AND (dr.max_arrears IS NULL OR s.arrears <= dr.max_arrears)`,
         [driveId],
@@ -491,7 +494,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
     try {
       const created = await deps.db.withTransaction(async (client) => {
-        const compCheck = await client.query('SELECT 1 FROM companies WHERE id = $1', [
+        const compCheck = await client.query(
+          'SELECT 1 FROM companies WHERE id = $1 AND deleted_at IS NULL',
+          [
           input.companyId,
         ]);
         if (!compCheck.rows[0]) {
@@ -632,7 +637,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         let notifiedStudents = 0;
         if (existing.status === 'published') {
           const openCheck = await client.query<{ is_open: boolean }>(
-            'SELECT (deadline >= now()) AS is_open FROM drives WHERE id = $1',
+            'SELECT (deadline >= now()) AS is_open FROM drives WHERE id = $1 AND deleted_at IS NULL',
             [driveId],
           );
           if (openCheck.rows[0]?.is_open) {
@@ -663,7 +668,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
     const updated = await deps.db.withTransaction(async (client) => {
       const existingRes = await client.query<{ status: string }>(
-        'SELECT status::text AS status FROM drives WHERE id = $1',
+        'SELECT status::text AS status FROM drives WHERE id = $1 AND deleted_at IS NULL',
         [driveId],
       );
       const current = existingRes.rows[0]?.status;
@@ -720,21 +725,25 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
     try {
       const rounds = await deps.db.withTransaction(async (client) => {
-        const driveCheck = await client.query('SELECT 1 FROM drives WHERE id = $1', [driveId]);
+        const driveCheck = await client.query(
+          'SELECT 1 FROM drives WHERE id = $1 AND deleted_at IS NULL',
+          [driveId],
+        );
         if (!driveCheck.rows[0]) {
           throw new AppError(404, 'Drive not found.');
         }
 
         const prevFinalRes = await client.query<{ round_no: number }>(
-          'SELECT round_no FROM drive_rounds WHERE drive_id = $1 AND is_final = TRUE',
+          'SELECT round_no FROM drive_rounds WHERE drive_id = $1 AND is_final = TRUE AND deleted_at IS NULL',
           [driveId],
         );
         const prevFinalRoundNo = prevFinalRes.rows[0]?.round_no ?? null;
 
         // Clear is_final first so moving the final flag inside one transaction never collides.
-        await client.query('UPDATE drive_rounds SET is_final = FALSE WHERE drive_id = $1', [
-          driveId,
-        ]);
+        await client.query(
+          'UPDATE drive_rounds SET is_final = FALSE WHERE drive_id = $1 AND deleted_at IS NULL',
+          [driveId],
+        );
 
         const desiredRoundNos = new Set(input.rounds.map((r) => r.roundNo));
         const existingRes = await client.query<{
@@ -745,9 +754,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           `SELECT
              dr.id::text AS id,
              dr.round_no,
-             EXISTS (SELECT 1 FROM round_results rr WHERE rr.round_id = dr.id) AS has_results
+             EXISTS (
+               SELECT 1 FROM round_results rr
+               WHERE rr.round_id = dr.id AND rr.deleted_at IS NULL
+             ) AS has_results
            FROM drive_rounds dr
-           WHERE dr.drive_id = $1`,
+           WHERE dr.drive_id = $1 AND dr.deleted_at IS NULL`,
           [driveId],
         );
 
@@ -759,7 +771,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
                 `Round ${existing.round_no} already has uploaded results and cannot be removed.`,
               );
             }
-            await client.query('DELETE FROM drive_rounds WHERE id = $1', [existing.id]);
+            await client.query('UPDATE drive_rounds SET deleted_at = now() WHERE id = $1', [
+              existing.id,
+            ]);
           }
         }
 
@@ -767,7 +781,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           await client.query(
             `INSERT INTO drive_rounds (drive_id, round_no, name, is_final)
              VALUES ($1, $2, $3, $4)
-             ON CONFLICT (drive_id, round_no)
+             ON CONFLICT (drive_id, round_no) WHERE deleted_at IS NULL
              DO UPDATE SET name = EXCLUDED.name, is_final = EXCLUDED.is_final`,
             [driveId, round.roundNo, round.name, round.isFinal],
           );
@@ -829,7 +843,10 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     async (req, res) => {
       const driveId = parseBigIntIdString(req.params.id, 'drive ID');
 
-      const driveCheck = await deps.db.query('SELECT 1 FROM drives WHERE id = $1', [driveId]);
+      const driveCheck = await deps.db.query(
+        'SELECT 1 FROM drives WHERE id = $1 AND deleted_at IS NULL',
+        [driveId],
+      );
       if (!driveCheck.rows[0]) {
         throw new AppError(404, 'Drive not found.');
       }
@@ -990,13 +1007,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
           const affectedAppIds: string[] = [];
           for (const match of preview.matches) {
-            await client.query(
-              `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at)
-               VALUES ($1, $2, $3, $4::round_outcome, $5, now())
-               ON CONFLICT (round_id, application_id)
-               DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`,
-              [roundId, match.applicationId, driveId, match.outcome, req.auth!.user.id],
-            );
+          await client.query(
+            `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at, deleted_at)
+             VALUES ($1, $2, $3, $4::round_outcome, $5, now(), NULL)
+             ON CONFLICT (round_id, application_id)
+             DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now(), deleted_at = NULL`,
+            [roundId, match.applicationId, driveId, match.outcome, req.auth!.user.id],
+          );
             affectedAppIds.push(match.applicationId);
           }
 
@@ -1045,7 +1062,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       try {
         const result = await deps.db.withTransaction(async (client) => {
           const roundCheck = await client.query(
-            'SELECT 1 FROM drive_rounds WHERE id = $1 AND drive_id = $2',
+            'SELECT 1 FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
             [roundId, driveId],
           );
           if (!roundCheck.rows[0]) {
@@ -1065,10 +1082,10 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           }
 
           await client.query(
-            `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at)
-             VALUES ($1, $2, $3, $4::round_outcome, $5, now())
+            `INSERT INTO round_results (round_id, application_id, drive_id, outcome, uploaded_by, uploaded_at, deleted_at)
+             VALUES ($1, $2, $3, $4::round_outcome, $5, now(), NULL)
              ON CONFLICT (round_id, application_id)
-             DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now()`,
+             DO UPDATE SET outcome = EXCLUDED.outcome, uploaded_by = EXCLUDED.uploaded_by, uploaded_at = now(), deleted_at = NULL`,
             [roundId, applicationId, driveId, input.outcome, req.auth!.user.id],
           );
 
@@ -1117,8 +1134,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
       const result = await deps.db.withTransaction(async (client) => {
         const deleted = await client.query(
-          `DELETE FROM round_results
-           WHERE round_id = $1 AND application_id = $2 AND drive_id = $3
+          `UPDATE round_results
+           SET deleted_at = now()
+           WHERE round_id = $1 AND application_id = $2 AND drive_id = $3 AND deleted_at IS NULL
            RETURNING round_id`,
           [roundId, applicationId, driveId],
         );
@@ -1244,7 +1262,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     const search =
       typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
 
-    const conditions = ["u.role = 'student'"];
+    const conditions = ["u.role = 'student'", 'u.deleted_at IS NULL'];
     const values: unknown[] = [];
 
     if (deptFilter !== null) {

@@ -5,7 +5,14 @@ import { LoadingBoard } from './components/FeedbackStates';
 import { ActivateAccountPage } from './pages/ActivateAccountPage';
 import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
+import {
+  AdminCompaniesPage,
+  AdminDrivesPage,
+  AdminPrepPage,
+  AdminResultsPage,
+} from './pages/AdminPlacementPages';
 import { AdminStaffPage } from './pages/AdminStaffPage';
+import { AdminStudentsPage } from './pages/AdminStudentsPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { ConfirmEmailChangePage } from './pages/ConfirmEmailChangePage';
 import { CoordinatorDashboardPage } from './pages/CoordinatorDashboardPage';
@@ -218,6 +225,46 @@ function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['super_admin']}>
             <AdminStaffPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/students"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminDrivesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement/companies"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminCompaniesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement/results"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminResultsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement/prep"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminPrepPage />
           </ProtectedRoute>
         }
       />
