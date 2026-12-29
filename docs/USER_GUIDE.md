@@ -27,6 +27,12 @@ Your home screen is the **Board**, designed to show what needs your attention fi
 ### Drive details
 - Click any drive to see the full role description, location, package, drive date, deadline (India time), attachments, and your round results.
 - You can download drive attachments (PDF, DOCX, XLSX, PNG, JPEG) and withdraw while registered before the deadline.
+- For **In portal** drives, tick the consent checkbox if you agree to share your details and resume with the company.
+- For **Company form** drives:
+  1. Click **Open company form** (opens the external `https://` link and records **Link opened** — this never counts as registering).
+  2. After submitting on the company site, upload a PNG, JPG, or PDF screenshot (max 5 MB, stored privately for you, Placement Officers, and Super Admins), choose whether you agree to share your details, and click **I have submitted**.
+  3. Statuses: **Not registered**, **Link opened**, **Submitted (not verified)**, **Confirmed**, or **Rejected**. If rejected, you see the reason and (when your first submission was on time) have **48 hours** from rejection to resubmit.
+  4. **Important:** withdrawing in the portal does **not** cancel a submission already sent to the company.
 
 ### Prep
 - Search and filter **Aptitude**, **Technical**, and **Interview** resources.
@@ -57,6 +63,7 @@ Staff Coordinators track participation, students, and results **only for their a
   1. **Not registered** — eligible students from your course who have not applied yet (withdrawn students are marked **Withdrawn** so you can follow up).
   2. **Registered** — everyone from your course who applied, with their current status and registration time.
   3. **Results** — round-by-round outcomes (`Cleared`, `Not cleared`, `Absent`, or `Pending`) with the final round marked **(Final)**.
+  4. **Company form status** (for Company form drives) — see statuses for your own course only (**Not registered**, **Link opened**, **Submitted (not verified)**, **Confirmed**, or **Rejected**) with a **Has not submitted** filter. Proof screenshots remain private to students, Officers, and Super Admins.
 
 ### Students (`/coordinator/students`)
 - **Pending profile change requests:** approve or reject student requests to change register number, course, or batch year for students **currently in your course** (with an optional note). Students are notified automatically.
@@ -73,13 +80,15 @@ The officer workspace is an efficient posting and results desk covering all cour
 - Add and edit companies (optional website link must use `https://`). Search by name.
 
 ### Drives (`/officer`)
-- Create draft drives linked to a company, with drive date, closing deadline, location, package details, maximum arrears, eligible batch years, and eligible courses. (Drives do not filter by CGPA.)
+- Create draft drives linked to a company, with drive date, closing deadline, location, package details, maximum arrears, eligible batch years, eligible courses, and registration type (**In portal** or **Company form** with an `https://` link). (Drives do not filter by CGPA.)
 - Eligible courses are grouped under **Aided** and **Unaided**, with **Select all** and **Clear** controls for each group. Only clean course names appear under the group headings.
 - Open a drive to:
   - **Edit eligibility** (if a drive is already published, newly eligible students are automatically notified without duplicates).
   - Add or reorder **Rounds** (mark at most **one** final round, and it must be the highest-numbered round).
   - Upload **Attachments** (visible to officers, targeted-course Staff Coordinators, and eligible/applied students).
   - **Publish drive** — review the pre-publish warning (shows how many active students match and warns if `0` match or if no courses are selected), then click **Confirm publish**.
+  - **Company form submissions** (for Company form drives) — view privately stored proof screenshots (PNG, JPG, or PDF), **Confirm** or **Reject** with a reason (rejected students get 48 hours from rejection to resubmit if their first submission was on time), and upload the company's applicant CSV (`register_no`) with preview before confirming. Manual confirmation and company CSV import work even after the deadline or after the drive is closed, without assuming share consent.
+  - **Export for company** — download registered students who agreed to share their details as a formula-safe **CSV** (`name`, `register_no`, `email`, `course`, `stream`, `batch_year`, `resume_file`) and their resumes as a **ZIP**.
   - Close or cancel a drive when needed.
 
 ### Students (`/officer/students`)

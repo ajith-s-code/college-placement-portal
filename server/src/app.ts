@@ -46,6 +46,7 @@ export interface CreateAppOptions {
     | 'SMTP_PASS'
     | 'UPLOAD_DIR'
     | 'MAX_RESUME_BYTES'
+    | 'MAX_FORM_PROOF_BYTES'
     | 'MAX_ATTACHMENT_BYTES'
     | 'MAX_PREP_FILE_BYTES'
     | 'MAX_CSV_BYTES'
@@ -153,6 +154,7 @@ export function createApp(options: CreateAppOptions): Express {
       db,
       storage,
       maxResumeBytes: env.MAX_RESUME_BYTES,
+      maxFormProofBytes: env.MAX_FORM_PROOF_BYTES,
       appBaseUrl: env.APP_BASE_URL,
       authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
     }),

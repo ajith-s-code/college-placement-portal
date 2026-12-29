@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 015 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 016 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -62,12 +62,13 @@ describe('migrations', () => {
       '013_profile_and_email_change_requests.sql',
       '014_soft_deletes_and_immutable_audit.sql',
       '015_optional_cgpa_and_remove_drive_min_cgpa.sql',
+      '016_company_form_tracking.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(15);
+    expect(second.skipped).toHaveLength(16);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -121,7 +122,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(15);
+    expect(result.applied).toHaveLength(16);
   });
 
   it('enforces append-only audit_log and (lower(course name), stream) uniqueness on active departments', async () => {

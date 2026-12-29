@@ -46,6 +46,7 @@ async function setupWorld() {
     SMTP_SECURE: false,
     UPLOAD_DIR: uploadDir,
     MAX_RESUME_BYTES: 1024 * 1024,
+    MAX_FORM_PROOF_BYTES: 1024 * 1024,
     MAX_ATTACHMENT_BYTES: 1024 * 1024,
     MAX_PREP_FILE_BYTES: 1024 * 1024,
     MAX_CSV_BYTES: 1024 * 1024,

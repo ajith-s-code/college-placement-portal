@@ -55,6 +55,13 @@ const ACTION_LABELS: Record<string, string> = {
   'prep.created': 'Prep material added',
   'prep.updated': 'Prep material updated',
   'prep.deleted': 'Prep material removed',
+  'form.submitted': 'Company form submitted',
+  'form.resubmitted': 'Company form resubmitted',
+  'form.confirmed': 'Company form confirmed',
+  'form.rejected': 'Company form rejected',
+  'form.csv_imported': 'Company applicant CSV imported',
+  'drive.export_csv': 'Registered students exported (CSV)',
+  'drive.export_resumes_zip': 'Resumes exported (ZIP)',
 };
 
 function formatActionLabel(action: string): string {

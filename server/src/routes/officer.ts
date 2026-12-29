@@ -1,18 +1,21 @@
 import { Router } from 'express';
+import JSZip from 'jszip';
 import multer from 'multer';
 import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
 import { generateOpaqueToken, sha256Hex } from '../auth/crypto.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
+import { previewCompanyFormCsv } from '../forms/companyFormCsv.js';
 import { validateStudentCsv } from '../imports/studentCsv.js';
 import type { Mailer } from '../mail/mailer.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { enqueueDrivePublishedNotifications } from '../notifications/enqueue.js';
+import { enqueueDrivePublishedNotifications, enqueueNotification } from '../notifications/enqueue.js';
 import { previewResultsCsv, recalculateApplicationsForDrive } from '../results/engine.js';
 import type { FileStorage } from '../storage/types.js';
-import { validateCsvFile, validateUploadedFile } from '../storage/validate.js';
+import { sanitizeOriginalFilename, validateCsvFile, validateUploadedFile } from '../storage/validate.js';
+import { buildCsv } from '../utils/csv.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
@@ -60,6 +63,14 @@ const roundInputSchema = z
   })
   .strict();
 
+const httpsFormUrlSchema = z
+  .string()
+  .trim()
+  .url('Company form link must be a valid URL.')
+  .refine((val) => val.toLowerCase().startsWith('https://'), {
+    message: 'Company form link must use https://.',
+  });
+
 const createDriveSchema = z
   .object({
     companyId: z.string().regex(/^[1-9]\d*$/, 'Invalid company ID.'),
@@ -71,11 +82,17 @@ const createDriveSchema = z
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'driveDate must be YYYY-MM-DD.'),
     deadline: z.string().datetime({ offset: true }),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
+    registrationType: z.enum(['in_portal', 'company_form']).default('in_portal'),
+    registrationUrl: httpsFormUrlSchema.nullable().optional(),
     departmentIds: z.array(z.number().int().positive()).max(100).default([]),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).default([]),
     rounds: z.array(roundInputSchema).max(20).default([]),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) => v.registrationType === 'in_portal' || Boolean(v.registrationUrl),
+    { message: 'Company form drives require an https:// registration link.', path: ['registrationUrl'] },
+  );
 
 const updateDriveSchema = z
   .object({
@@ -87,8 +104,16 @@ const updateDriveSchema = z
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     deadline: z.string().datetime({ offset: true }).optional(),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
+    registrationType: z.enum(['in_portal', 'company_form']).optional(),
+    registrationUrl: httpsFormUrlSchema.nullable().optional(),
     departmentIds: z.array(z.number().int().positive()).max(100).optional(),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).optional(),
+  })
+  .strict();
+
+const rejectFormSchema = z
+  .object({
+    reason: z.string().trim().min(2, 'Enter a reason for rejecting this submission.').max(500),
   })
   .strict();
 
@@ -317,6 +342,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       deadline: string;
       max_arrears: number | null;
       status: string;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
       application_count: string;
     }>(
       `SELECT
@@ -330,7 +357,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.deadline::text AS deadline,
          d.max_arrears,
          d.status::text AS status,
-         (SELECT count(*)::text FROM applications a WHERE a.drive_id = d.id AND a.status <> 'withdrawn') AS application_count
+         d.registration_type::text AS registration_type,
+         d.registration_url,
+         (
+           SELECT count(*)::text
+           FROM applications a
+           LEFT JOIN drive_form_tracking ft ON ft.drive_id = d.id AND ft.student_id = a.student_id
+           WHERE a.drive_id = d.id
+             AND a.status <> 'withdrawn'
+             AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
+         ) AS application_count
        FROM drives d
        JOIN companies c ON c.id = d.company_id
        ${whereClause}
@@ -352,6 +388,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           deadline: r.deadline,
           maxArrears: r.max_arrears,
           status: r.status,
+          registrationType: r.registration_type,
+          registrationUrl: r.registration_url,
           applicationCount: Number(r.application_count),
         })),
         Number(totalRes.rows[0]!.count),
@@ -376,6 +414,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       deadline: string;
       max_arrears: number | null;
       status: string;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
     }>(
       `SELECT
          d.id::text AS id,
@@ -389,7 +429,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
          d.max_arrears,
-         d.status::text AS status
+         d.status::text AS status,
+         d.registration_type::text AS registration_type,
+         d.registration_url
        FROM drives d
        JOIN companies c ON c.id = d.company_id
        WHERE d.id = $1 AND d.deleted_at IS NULL`,
@@ -400,7 +442,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       throw new AppError(404, 'Drive not found.');
     }
 
-    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes] = await Promise.all([
+    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes, consentedRes] = await Promise.all([
       deps.db.query<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>(
         `SELECT dep.id, dep.code, dep.name, dep.stream::text AS stream
          FROM drive_departments dd
@@ -439,6 +481,19 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
            AND (dr.max_arrears IS NULL OR s.arrears <= dr.max_arrears)`,
         [driveId],
       ),
+      deps.db.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+         FROM applications a
+         JOIN drives dr ON dr.id = a.drive_id
+         LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+         WHERE a.drive_id = $1
+           AND a.status <> 'withdrawn'
+           AND (
+             (dr.registration_type = 'in_portal' AND a.share_consent = TRUE)
+             OR (dr.registration_type = 'company_form' AND ft.form_status IN ('submitted', 'confirmed') AND ft.share_consent = TRUE)
+           )`,
+        [driveId],
+      ),
     ]);
 
     res.status(200).json({
@@ -455,7 +510,10 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         deadline: d.deadline,
         maxArrears: d.max_arrears,
         status: d.status,
+        registrationType: d.registration_type,
+        registrationUrl: d.registration_url,
         matchingStudentCount: Number(matchRes.rows[0]!.count),
+        consentedExportCount: Number(consentedRes.rows[0]!.count),
         departments: deptsRes.rows,
         batchYears: batchesRes.rows.map((b) => b.batch_year),
         rounds: roundsRes.rows.map((r) => ({
@@ -497,9 +555,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         const driveRes = await client.query<{ id: string }>(
           `INSERT INTO drives (
              company_id, title, description, location, package_details, drive_email,
-             drive_date, deadline, max_arrears, status, created_by
+             drive_date, deadline, max_arrears, registration_type, registration_url, status, created_by
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::registration_type, $11, 'draft', $12)
            RETURNING id::text AS id`,
           [
             input.companyId,
@@ -511,6 +569,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.driveDate,
             input.deadline,
             input.maxArrears ?? null,
+            input.registrationType,
+            input.registrationType === 'company_form' ? input.registrationUrl ?? null : null,
             req.auth!.user.id,
           ],
         );
@@ -572,10 +632,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           deadline: string;
           max_arrears: number | null;
           status: string;
+          registration_type: 'in_portal' | 'company_form';
+          registration_url: string | null;
         }>(
           `SELECT title, description, location, package_details, drive_email,
                   drive_date::text AS drive_date, deadline::text AS deadline,
-                  max_arrears, status::text AS status
+                  max_arrears, status::text AS status,
+                  registration_type::text AS registration_type, registration_url
            FROM drives
            WHERE id = $1`,
           [driveId],
@@ -585,10 +648,22 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           throw new AppError(404, 'Drive not found.');
         }
 
+        const nextRegType = input.registrationType ?? existing.registration_type;
+        const nextRegUrl =
+          nextRegType === 'in_portal'
+            ? null
+            : input.registrationUrl !== undefined
+              ? input.registrationUrl
+              : existing.registration_url;
+        if (nextRegType === 'company_form' && !nextRegUrl) {
+          throw new AppError(400, 'Company form drives require an https:// registration link.');
+        }
+
         await client.query(
           `UPDATE drives
            SET title = $2, description = $3, location = $4, package_details = $5,
-               drive_email = $6, drive_date = $7, deadline = $8, max_arrears = $9
+               drive_email = $6, drive_date = $7, deadline = $8, max_arrears = $9,
+               registration_type = $10::registration_type, registration_url = $11
            WHERE id = $1`,
           [
             driveId,
@@ -600,6 +675,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.driveDate ?? existing.drive_date,
             input.deadline ?? existing.deadline,
             input.maxArrears !== undefined ? input.maxArrears : existing.max_arrears,
+            nextRegType,
+            nextRegUrl,
           ],
         );
 
@@ -1057,8 +1134,18 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             throw new AppError(404, 'Round not found for this drive.');
           }
 
-          const appRes = await client.query<{ status: string }>(
-            'SELECT status::text AS status FROM applications WHERE id = $1 AND drive_id = $2',
+          const appRes = await client.query<{
+            status: string;
+            registration_type: 'in_portal' | 'company_form';
+            form_status: string | null;
+          }>(
+            `SELECT a.status::text AS status,
+                    d.registration_type::text AS registration_type,
+                    ft.form_status::text AS form_status
+             FROM applications a
+             JOIN drives d ON d.id = a.drive_id
+             LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+             WHERE a.id = $1 AND a.drive_id = $2`,
             [applicationId, driveId],
           );
           const appRow = appRes.rows[0];
@@ -1067,6 +1154,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           }
           if (appRow.status === 'withdrawn') {
             throw new AppError(400, 'Cannot record results for a withdrawn application.');
+          }
+          if (
+            appRow.registration_type === 'company_form' &&
+            appRow.form_status !== 'submitted' &&
+            appRow.form_status !== 'confirmed'
+          ) {
+            throw new AppError(
+              400,
+              'Results can only be recorded for Submitted or Confirmed students on company form drives.',
+            );
           }
 
           await client.query(
@@ -1172,7 +1269,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     }
 
     const totalRes = await deps.db.query<{ count: string }>(
-      'SELECT count(*)::text AS count FROM applications WHERE drive_id = $1',
+      `SELECT count(*)::text AS count
+       FROM applications a
+       JOIN drives d ON d.id = a.drive_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+       WHERE a.drive_id = $1
+         AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))`,
       [driveId],
     );
 
@@ -1188,6 +1290,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       cgpa: string | null;
       arrears: number;
       status: string;
+      form_status: string | null;
+      share_consent: boolean;
       resume_file_id: string | null;
       applied_at: string;
     }>(
@@ -1203,13 +1307,18 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          sp.cgpa::text AS cgpa,
          sp.arrears,
          a.status::text AS status,
+         ft.form_status::text AS form_status,
+         CASE WHEN d.registration_type = 'company_form' THEN COALESCE(ft.share_consent, FALSE) ELSE a.share_consent END AS share_consent,
          sp.resume_file_id::text AS resume_file_id,
          a.applied_at::text AS applied_at
        FROM applications a
+       JOIN drives d ON d.id = a.drive_id
        JOIN users u ON u.id = a.student_id
        JOIN student_profiles sp ON sp.user_id = u.id
        JOIN departments dep ON dep.id = u.department_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
        WHERE a.drive_id = $1
+         AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
        ORDER BY sp.register_no ASC
        LIMIT $2 OFFSET $3`,
       [driveId, pagination.limit, pagination.offset],
@@ -1229,6 +1338,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           status: r.status,
+          formStatus: r.form_status,
+          shareConsent: r.share_consent,
           resumeFileId: r.resume_file_id,
           appliedAt: r.applied_at,
         })),
@@ -1236,6 +1347,589 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         pagination,
       ),
     );
+  });
+
+  // --- Company Form Submissions Tracking, Confirm/Reject, CSV Match, and Exports ---
+  router.get('/drives/:driveId/form-submissions', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const pagination = parsePagination(req.query);
+    const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+
+    const driveRes = await deps.db.query<{
+      registration_type: 'in_portal' | 'company_form';
+      max_arrears: number | null;
+    }>(
+      'SELECT registration_type::text AS registration_type, max_arrears FROM drives WHERE id = $1 AND deleted_at IS NULL',
+      [driveId],
+    );
+    const drive = driveRes.rows[0];
+    if (!drive) {
+      throw new AppError(404, 'Drive not found.');
+    }
+
+    const filterSql =
+      statusFilter === 'not_submitted'
+        ? "AND (ft.form_status IS NULL OR ft.form_status IN ('link_opened', 'rejected'))"
+        : ['link_opened', 'submitted', 'confirmed', 'rejected'].includes(statusFilter)
+          ? `AND ft.form_status = '${statusFilter}'::form_tracking_status`
+          : statusFilter === 'not_registered'
+            ? 'AND ft.form_status IS NULL'
+            : '';
+
+    const baseWhere = `
+      u.role = 'student'
+      AND u.is_active
+      AND u.deleted_at IS NULL
+      AND (
+        (
+          EXISTS (SELECT 1 FROM drive_departments dd WHERE dd.drive_id = $1 AND dd.department_id = u.department_id)
+          AND EXISTS (SELECT 1 FROM drive_batches db WHERE db.drive_id = $1 AND db.batch_year = sp.batch_year)
+          AND ($2::int IS NULL OR sp.arrears <= $2::int)
+        )
+        OR ft.id IS NOT NULL
+        OR a.id IS NOT NULL
+      )
+      ${filterSql}
+    `;
+
+    const totalRes = await deps.db.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = $1 AND ft.student_id = u.id
+       LEFT JOIN applications a ON a.drive_id = $1 AND a.student_id = u.id
+       WHERE ${baseWhere}`,
+      [driveId, drive.max_arrears],
+    );
+
+    const rowsRes = await deps.db.query<{
+      student_id: string;
+      name: string;
+      email: string;
+      register_no: string;
+      department_name: string;
+      department_stream: 'aided' | 'unaided';
+      batch_year: number;
+      form_status: string | null;
+      proof_file_id: string | null;
+      rejection_reason: string | null;
+      share_consent: boolean | null;
+      submitted_at: string | null;
+      reviewed_at: string | null;
+      confirmed_via: string | null;
+      application_id: string | null;
+      application_status: string | null;
+    }>(
+      `SELECT
+         u.id::text AS student_id,
+         u.name,
+         u.email,
+         sp.register_no,
+         dep.name AS department_name,
+         dep.stream::text AS department_stream,
+         sp.batch_year,
+         ft.form_status::text AS form_status,
+         ft.proof_file_id::text AS proof_file_id,
+         ft.rejection_reason,
+         ft.share_consent,
+         ft.submitted_at::text AS submitted_at,
+         ft.reviewed_at::text AS reviewed_at,
+         ft.confirmed_via,
+         a.id::text AS application_id,
+         a.status::text AS application_status
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       JOIN departments dep ON dep.id = u.department_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = $1 AND ft.student_id = u.id
+       LEFT JOIN applications a ON a.drive_id = $1 AND a.student_id = u.id
+       WHERE ${baseWhere}
+       ORDER BY
+         CASE ft.form_status
+           WHEN 'submitted' THEN 0
+           WHEN 'rejected' THEN 1
+           WHEN 'confirmed' THEN 2
+           WHEN 'link_opened' THEN 3
+           ELSE 4
+         END,
+         sp.register_no ASC
+       LIMIT $3 OFFSET $4`,
+      [driveId, drive.max_arrears, pagination.limit, pagination.offset],
+    );
+
+    res.status(200).json({
+      registrationType: drive.registration_type,
+      ...buildPaginated(
+        rowsRes.rows.map((r) => ({
+          studentId: r.student_id,
+          name: r.name,
+          email: r.email,
+          registerNo: r.register_no,
+          departmentName: r.department_name,
+          departmentStream: r.department_stream,
+          batchYear: r.batch_year,
+          formStatus: r.form_status ?? 'not_registered',
+          proofFileId: r.proof_file_id,
+          proofUrl: r.proof_file_id ? `/api/files/${r.proof_file_id}?inline=1` : null,
+          rejectionReason: r.rejection_reason,
+          shareConsent: Boolean(r.share_consent),
+          submittedAt: r.submitted_at,
+          reviewedAt: r.reviewed_at,
+          confirmedVia: r.confirmed_via,
+          applicationId: r.application_id,
+          applicationStatus: r.application_status,
+        })),
+        Number(totalRes.rows[0]!.count),
+        pagination,
+      ),
+    });
+  });
+
+  // Company applicant CSV preview & confirm (works after deadline and when closed; never assumes consent).
+  // Registered BEFORE /:studentId/confirm so "import" is never captured as :studentId.
+  router.post(
+    '/drives/:driveId/form-submissions/import/preview',
+    csvUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+      const preview = await deps.db.withTransaction((client) =>
+        previewCompanyFormCsv(client, { driveId, csvBuffer, maxRows: deps.maxCsvRows }),
+      );
+      res.status(200).json(preview);
+    },
+  );
+
+  router.post(
+    '/drives/:driveId/form-submissions/import/confirm',
+    csvUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+
+      const summary = await deps.db.withTransaction(async (client) => {
+        await client.query("SET LOCAL placement.staff_confirm = 'on'");
+
+        const preview = await previewCompanyFormCsv(client, {
+          driveId,
+          csvBuffer,
+          maxRows: deps.maxCsvRows,
+        });
+        if (!preview.canConfirm) {
+          throw new AppError(
+            400,
+            'Company applicant import aborted because mismatches were found. Nothing was saved.',
+            { code: 'company_csv_mismatch', details: preview },
+          );
+        }
+
+        const driveMeta = await client.query<{ title: string; company_name: string }>(
+          'SELECT d.title, c.name AS company_name FROM drives d JOIN companies c ON c.id = d.company_id WHERE d.id = $1',
+          [driveId],
+        );
+        const drive = driveMeta.rows[0]!;
+
+        for (const match of preview.matches) {
+          if (match.willCreateApplication) {
+            // Do NOT assume share_consent for students confirmed via company CSV.
+            await client.query(
+              'INSERT INTO applications (drive_id, student_id, share_consent) VALUES ($1, $2, FALSE)',
+              [driveId, match.studentId],
+            );
+          }
+
+          await client.query(
+            `INSERT INTO drive_form_tracking (
+               drive_id, student_id, form_status, share_consent,
+               reviewed_by, reviewed_at, rejection_reason, confirmed_via
+             )
+             VALUES ($1, $2, 'confirmed', FALSE, $3, now(), NULL, 'csv')
+             ON CONFLICT (drive_id, student_id)
+             DO UPDATE SET
+               form_status = 'confirmed',
+               reviewed_by = $3,
+               reviewed_at = now(),
+               rejection_reason = NULL,
+               confirmed_via = 'csv'`,
+            [driveId, match.studentId, req.auth!.user.id],
+          );
+
+          await enqueueNotification(client, {
+            userId: match.studentId,
+            driveId,
+            subject: `Registration confirmed: ${drive.company_name} — ${drive.title}`,
+            message: `Your registration for ${drive.company_name} (${drive.title}) was confirmed against the company applicant list.`,
+            eventKey: `form_confirmed_csv:${driveId}:${match.studentId}`,
+          });
+        }
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'form.csv_imported',
+          details: { driveId, confirmedCount: preview.matches.length },
+        });
+
+        return { confirmedCount: preview.matches.length };
+      });
+
+      res.status(200).json({
+        confirmedCount: summary.confirmedCount,
+        message: `Confirmed ${summary.confirmedCount} student registrations.`,
+      });
+    },
+  );
+
+  // Manual confirm works after the deadline and when the drive is closed.
+  router.post('/drives/:driveId/form-submissions/:studentId/confirm', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const studentId = parseBigIntIdString(req.params.studentId, 'student ID');
+
+    try {
+      await deps.db.withTransaction(async (client) => {
+        await client.query("SET LOCAL placement.staff_confirm = 'on'");
+
+        const driveRes = await client.query<{
+          title: string;
+          company_name: string;
+          registration_type: 'in_portal' | 'company_form';
+          status: string;
+        }>(
+          `SELECT d.title, c.name AS company_name, d.registration_type::text AS registration_type, d.status::text AS status
+           FROM drives d
+           JOIN companies c ON c.id = d.company_id
+           WHERE d.id = $1 AND d.deleted_at IS NULL`,
+          [driveId],
+        );
+        const drive = driveRes.rows[0];
+        if (!drive) {
+          throw new AppError(404, 'Drive not found.');
+        }
+        if (drive.registration_type !== 'company_form') {
+          throw new AppError(400, 'This drive uses in-portal registration.');
+        }
+        if (drive.status !== 'published' && drive.status !== 'closed') {
+          throw new AppError(400, 'Cannot confirm submissions on a draft or cancelled drive.');
+        }
+
+        const existingApp = await client.query<{ id: string; status: string }>(
+          'SELECT id::text AS id, status::text AS status FROM applications WHERE drive_id = $1 AND student_id = $2',
+          [driveId, studentId],
+        );
+        if (existingApp.rows[0]?.status === 'withdrawn') {
+          throw new AppError(409, 'This student has withdrawn from the drive.');
+        }
+        if (!existingApp.rows[0]) {
+          // DB trigger verifies eligibility (course, batch, arrears, active student) while permitting post-deadline/closed confirm.
+          await client.query(
+            'INSERT INTO applications (drive_id, student_id, share_consent) VALUES ($1, $2, FALSE)',
+            [driveId, studentId],
+          );
+        }
+
+        await client.query(
+          `INSERT INTO drive_form_tracking (
+             drive_id, student_id, form_status, reviewed_by, reviewed_at, rejection_reason, confirmed_via
+           )
+           VALUES ($1, $2, 'confirmed', $3, now(), NULL, 'manual')
+           ON CONFLICT (drive_id, student_id)
+           DO UPDATE SET
+             form_status = 'confirmed',
+             reviewed_by = $3,
+             reviewed_at = now(),
+             rejection_reason = NULL,
+             confirmed_via = 'manual'`,
+          [driveId, studentId, req.auth!.user.id],
+        );
+
+        await enqueueNotification(client, {
+          userId: studentId,
+          driveId,
+          subject: `Registration confirmed: ${drive.company_name} — ${drive.title}`,
+          message: `Your company form submission for ${drive.company_name} (${drive.title}) has been confirmed by the Placement Office.`,
+          eventKey: `form_confirmed:${driveId}:${studentId}:${Date.now()}`,
+        });
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'form.confirmed',
+          details: { driveId, studentId, confirmedVia: 'manual' },
+        });
+      });
+
+      res.status(200).json({ formStatus: 'confirmed', message: 'Submission confirmed.' });
+    } catch (err) {
+      if (getPgErrorCode(err) === 'P0001') {
+        throw new AppError(400, err instanceof Error ? err.message : 'Student is not eligible for this drive.');
+      }
+      throw err;
+    }
+  });
+
+  // Reject with a required reason so the student can resubmit (48h grace if first submit was on time).
+  router.post('/drives/:driveId/form-submissions/:studentId/reject', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const studentId = parseBigIntIdString(req.params.studentId, 'student ID');
+    const input = rejectFormSchema.parse(req.body);
+
+    await deps.db.withTransaction(async (client) => {
+      const driveRes = await client.query<{
+        title: string;
+        company_name: string;
+        registration_type: 'in_portal' | 'company_form';
+        deadline_passed: boolean;
+      }>(
+        `SELECT d.title, c.name AS company_name,
+                d.registration_type::text AS registration_type,
+                (d.deadline < now()) AS deadline_passed
+         FROM drives d
+         JOIN companies c ON c.id = d.company_id
+         WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [driveId],
+      );
+      const drive = driveRes.rows[0];
+      if (!drive) {
+        throw new AppError(404, 'Drive not found.');
+      }
+      if (drive.registration_type !== 'company_form') {
+        throw new AppError(400, 'This drive uses in-portal registration.');
+      }
+
+      const appRes = await client.query<{ id: string; status: string }>(
+        'SELECT id::text AS id, status::text AS status FROM applications WHERE drive_id = $1 AND student_id = $2',
+        [driveId, studentId],
+      );
+      if (appRes.rows[0]?.status === 'withdrawn') {
+        throw new AppError(409, 'This student has withdrawn from the drive.');
+      }
+      if (appRes.rows[0]) {
+        const hasResults = await client.query(
+          'SELECT 1 FROM round_results WHERE application_id = $1 AND drive_id = $2 AND deleted_at IS NULL LIMIT 1',
+          [appRes.rows[0].id, driveId],
+        );
+        if (hasResults.rows[0]) {
+          throw new AppError(
+            409,
+            'Cannot reject a submission that already has round results recorded.',
+          );
+        }
+      }
+
+      const trackRes = await client.query<{ id: string; on_time: boolean }>(
+        `SELECT ft.id::text AS id,
+                (ft.first_submitted_at IS NOT NULL AND ft.first_submitted_at <= d.deadline) AS on_time
+         FROM drive_form_tracking ft
+         JOIN drives d ON d.id = ft.drive_id
+         WHERE ft.drive_id = $1 AND ft.student_id = $2`,
+        [driveId, studentId],
+      );
+      if (!trackRes.rows[0]) {
+        throw new AppError(404, 'No company form submission found for this student.');
+      }
+
+      await client.query(
+        `UPDATE drive_form_tracking
+         SET form_status = 'rejected',
+             reviewed_by = $3,
+             reviewed_at = now(),
+             rejection_reason = $4,
+             confirmed_via = NULL
+         WHERE drive_id = $1 AND student_id = $2`,
+        [driveId, studentId, req.auth!.user.id, input.reason],
+      );
+
+      const graceNote = trackRes.rows[0].on_time
+        ? ' Because your first submission was on time, you can resubmit within 48 hours of this rejection.'
+        : drive.deadline_passed
+          ? ''
+          : ' Please resubmit before the drive deadline.';
+
+      await enqueueNotification(client, {
+        userId: studentId,
+        driveId,
+        subject: `Submission needs attention: ${drive.company_name} — ${drive.title}`,
+        message: `Your company form proof for ${drive.company_name} (${drive.title}) was rejected. Reason: ${input.reason}.${graceNote}`,
+        eventKey: `form_rejected:${driveId}:${studentId}:${Date.now()}`,
+      });
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'form.rejected',
+        details: { driveId, studentId, reason: input.reason },
+      });
+    });
+
+    res.status(200).json({ formStatus: 'rejected', message: 'Submission rejected.' });
+  });
+
+  // Export consenting registered students as formula-safe CSV.
+  router.get('/drives/:driveId/export/students.csv', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+
+    const driveRes = await deps.db.query<{
+      title: string;
+      company_name: string;
+      registration_type: 'in_portal' | 'company_form';
+    }>(
+      `SELECT d.title, c.name AS company_name, d.registration_type::text AS registration_type
+       FROM drives d
+       JOIN companies c ON c.id = d.company_id
+       WHERE d.id = $1 AND d.deleted_at IS NULL`,
+      [driveId],
+    );
+    const drive = driveRes.rows[0];
+    if (!drive) {
+      throw new AppError(404, 'Drive not found.');
+    }
+
+    const rowsRes = await deps.db.query<{
+      name: string;
+      register_no: string;
+      email: string;
+      department_name: string;
+      department_stream: 'aided' | 'unaided';
+      batch_year: number;
+      resume_file_id: string | null;
+      resume_name: string | null;
+    }>(
+      `SELECT
+         u.name,
+         sp.register_no,
+         u.email,
+         dep.name AS department_name,
+         dep.stream::text AS department_stream,
+         sp.batch_year,
+         sp.resume_file_id::text AS resume_file_id,
+         sf.original_name AS resume_name
+       FROM applications a
+       JOIN users u ON u.id = a.student_id
+       JOIN student_profiles sp ON sp.user_id = u.id
+       JOIN departments dep ON dep.id = u.department_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+       LEFT JOIN stored_files sf ON sf.id = sp.resume_file_id
+       WHERE a.drive_id = $1
+         AND a.status <> 'withdrawn'
+         AND u.deleted_at IS NULL
+         AND (
+           ($2::text = 'in_portal' AND a.share_consent = TRUE)
+           OR ($2::text = 'company_form' AND ft.form_status IN ('submitted', 'confirmed') AND ft.share_consent = TRUE)
+         )
+       ORDER BY sp.register_no ASC`,
+      [driveId, drive.registration_type],
+    );
+
+    const csv = buildCsv(
+      ['name', 'register_no', 'email', 'course', 'stream', 'batch_year', 'resume_file'],
+      rowsRes.rows.map((r) => {
+        const resumeFile = r.resume_file_id
+          ? `${sanitizeOriginalFilename(r.register_no)}_${sanitizeOriginalFilename(r.resume_name || 'resume.pdf')}`
+          : '';
+        return [
+          r.name,
+          r.register_no,
+          r.email,
+          r.department_name.replace(/\s*\((Aided|Unaided)\)\s*$/i, '').trim(),
+          r.department_stream,
+          r.batch_year,
+          resumeFile,
+        ];
+      }),
+    );
+
+    await writeAuditLog(deps.db, {
+      actorId: req.auth!.user.id,
+      action: 'drive.export_csv',
+      details: { driveId, exportedCount: rowsRes.rows.length },
+    });
+
+    const slug = sanitizeOriginalFilename(`${drive.company_name}_${drive.title}`).replace(/\s+/g, '_');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}_students.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).send(csv);
+  });
+
+  // Export resumes ZIP for consenting registered students using jszip.
+  router.get('/drives/:driveId/export/resumes.zip', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+
+    const driveRes = await deps.db.query<{
+      title: string;
+      company_name: string;
+      registration_type: 'in_portal' | 'company_form';
+    }>(
+      `SELECT d.title, c.name AS company_name, d.registration_type::text AS registration_type
+       FROM drives d
+       JOIN companies c ON c.id = d.company_id
+       WHERE d.id = $1 AND d.deleted_at IS NULL`,
+      [driveId],
+    );
+    const drive = driveRes.rows[0];
+    if (!drive) {
+      throw new AppError(404, 'Drive not found.');
+    }
+
+    const rowsRes = await deps.db.query<{
+      register_no: string;
+      storage_key: string;
+      original_name: string;
+    }>(
+      `SELECT
+         sp.register_no,
+         sf.storage_key,
+         sf.original_name
+       FROM applications a
+       JOIN users u ON u.id = a.student_id
+       JOIN student_profiles sp ON sp.user_id = u.id
+       JOIN stored_files sf ON sf.id = sp.resume_file_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+       WHERE a.drive_id = $1
+         AND a.status <> 'withdrawn'
+         AND u.deleted_at IS NULL
+         AND (
+           ($2::text = 'in_portal' AND a.share_consent = TRUE)
+           OR ($2::text = 'company_form' AND ft.form_status IN ('submitted', 'confirmed') AND ft.share_consent = TRUE)
+         )
+       ORDER BY sp.register_no ASC`,
+      [driveId, drive.registration_type],
+    );
+
+    const zip = new JSZip();
+    const usedNames = new Set<string>();
+    let includedCount = 0;
+
+    for (const row of rowsRes.rows) {
+      if (!(await deps.storage.exists(row.storage_key))) {
+        continue;
+      }
+      const stream = await deps.storage.getStream(row.storage_key);
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      let entryName = `${sanitizeOriginalFilename(row.register_no)}_${sanitizeOriginalFilename(row.original_name || 'resume.pdf')}`;
+      if (usedNames.has(entryName)) {
+        entryName = `${includedCount + 1}_${entryName}`;
+      }
+      usedNames.add(entryName);
+      zip.file(entryName, Buffer.concat(chunks));
+      includedCount += 1;
+    }
+
+    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+
+    await writeAuditLog(deps.db, {
+      actorId: req.auth!.user.id,
+      action: 'drive.export_resumes_zip',
+      details: { driveId, includedCount },
+    });
+
+    const slug = sanitizeOriginalFilename(`${drive.company_name}_${drive.title}`).replace(/\s+/g, '_');
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Length', String(zipBuffer.length));
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}_resumes.zip"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).send(zipBuffer);
   });
 
   // --- Students directory ---

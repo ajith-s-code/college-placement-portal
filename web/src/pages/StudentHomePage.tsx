@@ -14,6 +14,11 @@ import {
 } from '../components/RoundProgressLine';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
+import {
+  FORM_STATUS_LABELS,
+  formStatusBadgeClass,
+  type CompanyFormStatus,
+} from '../lib/formStatus';
 import { formatDriveDate, formatTimeLeft } from '../lib/time';
 
 interface OpenDrive {
@@ -25,6 +30,10 @@ interface OpenDrive {
   driveDate: string;
   deadline: string;
   maxArrears: number | null;
+  registrationType?: 'in_portal' | 'company_form';
+  registrationUrl?: string | null;
+  formStatus?: CompanyFormStatus;
+  rejectionReason?: string | null;
   roundCount: number;
   applicationId: string | null;
   applicationStatus: BoardStatus | null;
@@ -240,13 +249,28 @@ export function StudentHomePage() {
                             </span>
                           </div>
                           <div className="pt-1 md:hidden">
-                            <StatusFlap status={boardStatus} />
+                            {drive.registrationType === 'company_form' ? (
+                              <span
+                                className={`rounded-[2px] px-2 py-0.5 text-xs font-semibold ${formStatusBadgeClass(drive.formStatus ?? 'not_registered')}`}
+                              >
+                                {FORM_STATUS_LABELS[drive.formStatus ?? 'not_registered']}
+                              </span>
+                            ) : (
+                              <StatusFlap status={boardStatus} />
+                            )}
                           </div>
                         </div>
 
                         {/* Company & Role */}
                         <div className="mt-3 min-w-0 md:mt-0">
-                          <p className="text-sm font-semibold text-board">{drive.companyName}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-board">{drive.companyName}</p>
+                            {drive.registrationType === 'company_form' && (
+                              <span className="rounded-[2px] border border-board px-1.5 py-0.5 text-[11px] font-semibold text-board">
+                                Company form
+                              </span>
+                            )}
+                          </div>
                           <h2 className="mt-0.5 text-2xl font-bold leading-tight text-ink">
                             <Link
                               to={`/drives/${drive.id}`}
@@ -260,7 +284,15 @@ export function StudentHomePage() {
 
                         {/* Status Label (Desktop) */}
                         <div className="hidden justify-center md:flex">
-                          <StatusFlap status={boardStatus} />
+                          {drive.registrationType === 'company_form' ? (
+                            <span
+                              className={`rounded-[2px] px-2 py-1 text-center text-xs font-semibold ${formStatusBadgeClass(drive.formStatus ?? 'not_registered')}`}
+                            >
+                              {FORM_STATUS_LABELS[drive.formStatus ?? 'not_registered']}
+                            </span>
+                          ) : (
+                            <StatusFlap status={boardStatus} />
+                          )}
                         </div>
 
                         {/* One Clear Action */}
@@ -270,6 +302,11 @@ export function StudentHomePage() {
                               <p className="text-xs font-semibold text-ink">
                                 Withdraw from {drive.companyName}?
                               </p>
+                              {drive.registrationType === 'company_form' && (
+                                <p className="text-[11px] text-red">
+                                  Does not cancel a submission already sent to the company.
+                                </p>
+                              )}
                               <div className="flex gap-2">
                                 <button
                                   type="button"
@@ -291,6 +328,17 @@ export function StudentHomePage() {
                                 </button>
                               </div>
                             </div>
+                          ) : drive.registrationType === 'company_form' ? (
+                            <Link
+                              to={`/drives/${drive.id}`}
+                              className="inline-flex min-h-[44px] w-full items-center justify-center rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper hover:bg-ink md:w-auto md:min-w-[8.5rem]"
+                            >
+                              {drive.formStatus === 'rejected'
+                                ? 'Resubmit'
+                                : drive.formStatus === 'submitted' || drive.formStatus === 'confirmed'
+                                  ? 'View details'
+                                  : 'Company form'}
+                            </Link>
                           ) : drive.applicationStatus === null ? (
                             <button
                               type="button"

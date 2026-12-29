@@ -70,6 +70,8 @@ export function OfficerDrivesPage() {
   const [driveDate, setDriveDate] = useState('2027-02-15');
   const [deadlineLocal, setDeadlineLocal] = useState('2027-02-05T17:00');
   const [maxArrears, setMaxArrears] = useState('0');
+  const [registrationType, setRegistrationType] = useState<'in_portal' | 'company_form'>('in_portal');
+  const [registrationUrl, setRegistrationUrl] = useState('');
   const [batchYearsText, setBatchYearsText] = useState('2026');
   const [selectedDeptIds, setSelectedDeptIds] = useState<number[]>([]);
   const [creating, setCreating] = useState(false);
@@ -132,6 +134,8 @@ export function OfficerDrivesPage() {
           driveDate,
           deadline: deadlineIso,
           maxArrears: maxArrears.trim() === '' ? null : Number(maxArrears),
+          registrationType,
+          registrationUrl: registrationType === 'company_form' ? registrationUrl.trim() : null,
           departmentIds: selectedDeptIds,
           batchYears: parsedBatches,
           rounds: [],
@@ -292,6 +296,39 @@ export function OfficerDrivesPage() {
                     className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-rule pt-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="drive-reg-type" className="block text-sm font-semibold text-ink">
+                    Registration type
+                  </label>
+                  <select
+                    id="drive-reg-type"
+                    value={registrationType}
+                    onChange={(e) => setRegistrationType(e.target.value as 'in_portal' | 'company_form')}
+                    className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
+                  >
+                    <option value="in_portal">In portal</option>
+                    <option value="company_form">Company form</option>
+                  </select>
+                </div>
+                {registrationType === 'company_form' && (
+                  <div>
+                    <label htmlFor="drive-reg-url" className="block text-sm font-semibold text-ink">
+                      Company form link (https://)
+                    </label>
+                    <input
+                      id="drive-reg-url"
+                      type="url"
+                      required
+                      placeholder="https://company.example/apply"
+                      value={registrationUrl}
+                      onChange={(e) => setRegistrationUrl(e.target.value)}
+                      className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
+                    />
+                  </div>
+                )}
               </div>
 
               <div>

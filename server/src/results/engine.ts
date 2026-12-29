@@ -103,8 +103,13 @@ export async function recalculateApplicationsForDrive(
   }>(
     `SELECT a.id::text AS id, a.student_id::text AS student_id, sp.register_no, a.status::text AS status
      FROM applications a
+     JOIN drives d ON d.id = a.drive_id
      JOIN student_profiles sp ON sp.user_id = a.student_id
-     WHERE a.drive_id = $1 AND a.status <> 'withdrawn' ${appFilter}
+     LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+     WHERE a.drive_id = $1
+       AND a.status <> 'withdrawn'
+       AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
+       ${appFilter}
      ORDER BY a.id ASC`,
     values,
   );
@@ -270,22 +275,31 @@ export async function previewResultsCsv(
     throw new AppError(400, `Results CSV exceeds maximum of ${params.maxRows} rows.`);
   }
 
+  const driveInfoRes = await client.query<{ registration_type: 'in_portal' | 'company_form' }>(
+    'SELECT registration_type::text AS registration_type FROM drives WHERE id = $1',
+    [params.driveId],
+  );
+  const isCompanyForm = driveInfoRes.rows[0]?.registration_type === 'company_form';
+
   const appsRes = await client.query<{
     application_id: string;
     student_id: string;
     student_name: string;
     register_no: string;
     status: ApplicationStatus;
+    form_status: string | null;
   }>(
     `SELECT
        a.id::text AS application_id,
        a.student_id::text AS student_id,
        u.name AS student_name,
        upper(sp.register_no) AS register_no,
-       a.status::text AS status
+       a.status::text AS status,
+       ft.form_status::text AS form_status
      FROM applications a
      JOIN users u ON u.id = a.student_id
      JOIN student_profiles sp ON sp.user_id = a.student_id
+     LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
      WHERE a.drive_id = $1`,
     [params.driveId],
   );
@@ -379,6 +393,22 @@ export async function previewResultsCsv(
       continue;
     }
 
+    if (isCompanyForm && app.form_status !== 'submitted' && app.form_status !== 'confirmed') {
+      const label =
+        app.form_status === 'rejected'
+          ? 'rejected'
+          : app.form_status === 'link_opened'
+            ? 'link opened only'
+            : 'not submitted';
+      mismatches.push({
+        rowNumber,
+        registerNo: regNo,
+        outcome,
+        reason: `Results can only be uploaded for Submitted or Confirmed students (current company form status: ${label}).`,
+      });
+      continue;
+    }
+
     coveredAppIds.add(app.application_id);
     const currentResults = existingByApp.get(app.application_id) ?? [];
     const previousEntry = currentResults.find((r) => r.roundId === round.id);
@@ -404,6 +434,9 @@ export async function previewResultsCsv(
   const missingActiveApplicants: MissingActiveApplicant[] = appsRes.rows
     .filter((a) => {
       if (a.status !== 'registered' && a.status !== 'shortlisted') {
+        return false;
+      }
+      if (isCompanyForm && a.form_status !== 'submitted' && a.form_status !== 'confirmed') {
         return false;
       }
       if (coveredAppIds.has(a.application_id)) {

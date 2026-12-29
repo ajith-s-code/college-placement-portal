@@ -82,8 +82,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          (
            SELECT count(*)::text
            FROM applications a
+           JOIN drives dr ON dr.id = a.drive_id
            JOIN users u ON u.id = a.student_id
-           WHERE u.department_id = d.id AND a.status <> 'withdrawn'
+           LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+           WHERE u.department_id = d.id
+             AND a.status <> 'withdrawn'
+             AND (dr.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
          ) AS registered_count,
          (
            SELECT count(*)::text
@@ -132,6 +136,8 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       drive_date: string;
       deadline: string;
       status: string;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
       eligible_count: string;
       registered_count: string;
     }>(
@@ -144,6 +150,8 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
          d.status::text AS status,
+         d.registration_type::text AS registration_type,
+         d.registration_url,
          (
            SELECT count(*)::text
            FROM eligible_drives e
@@ -154,7 +162,11 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
            SELECT count(*)::text
            FROM applications a
            JOIN users u ON u.id = a.student_id
-           WHERE a.drive_id = d.id AND u.department_id = $1 AND a.status <> 'withdrawn'
+           LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+           WHERE a.drive_id = d.id
+             AND u.department_id = $1
+             AND a.status <> 'withdrawn'
+             AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
          ) AS registered_count
        FROM drives d
        JOIN drive_departments dd ON dd.drive_id = d.id
@@ -176,6 +188,8 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           driveDate: r.drive_date,
           deadline: r.deadline,
           status: r.status,
+          registrationType: r.registration_type,
+          registrationUrl: r.registration_url,
           eligibleCount: Number(r.eligible_count),
           registeredCount: Number(r.registered_count),
         })),
@@ -194,11 +208,17 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
     const totalRes = await deps.db.query<{ count: string }>(
       `SELECT count(*)::text AS count
        FROM eligible_drives e
+       JOIN drives d ON d.id = e.drive_id
        JOIN users u ON u.id = e.student_id
        LEFT JOIN applications a ON a.drive_id = e.drive_id AND a.student_id = e.student_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = e.drive_id AND ft.student_id = e.student_id
        WHERE e.drive_id = $1
          AND u.department_id = $2
-         AND (a.id IS NULL OR a.status = 'withdrawn')`,
+         AND (
+           a.id IS NULL
+           OR a.status = 'withdrawn'
+           OR (d.registration_type = 'company_form' AND ft.form_status = 'rejected')
+         )`,
       [driveId, deptId],
     );
 
@@ -222,12 +242,18 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          sp.arrears,
          a.status::text AS application_status
        FROM eligible_drives e
+       JOIN drives d ON d.id = e.drive_id
        JOIN users u ON u.id = e.student_id
        JOIN student_profiles sp ON sp.user_id = u.id
        LEFT JOIN applications a ON a.drive_id = e.drive_id AND a.student_id = e.student_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = e.drive_id AND ft.student_id = e.student_id
        WHERE e.drive_id = $1
          AND u.department_id = $2
-         AND (a.id IS NULL OR a.status = 'withdrawn')
+         AND (
+           a.id IS NULL
+           OR a.status = 'withdrawn'
+           OR (d.registration_type = 'company_form' AND ft.form_status = 'rejected')
+         )
        ORDER BY sp.register_no ASC
        LIMIT $3 OFFSET $4`,
       [driveId, deptId, pagination.limit, pagination.offset],
@@ -260,8 +286,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
     const totalRes = await deps.db.query<{ count: string }>(
       `SELECT count(*)::text AS count
        FROM applications a
+       JOIN drives d ON d.id = a.drive_id
        JOIN users u ON u.id = a.student_id
-       WHERE a.drive_id = $1 AND u.department_id = $2`,
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+       WHERE a.drive_id = $1
+         AND u.department_id = $2
+         AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))`,
       [driveId, deptId],
     );
 
@@ -275,6 +305,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       cgpa: string | null;
       arrears: number;
       status: string;
+      form_status: string | null;
       applied_at: string;
     }>(
       `SELECT
@@ -287,11 +318,16 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          sp.cgpa::text AS cgpa,
          sp.arrears,
          a.status::text AS status,
+         ft.form_status::text AS form_status,
          a.applied_at::text AS applied_at
        FROM applications a
+       JOIN drives d ON d.id = a.drive_id
        JOIN users u ON u.id = a.student_id
        JOIN student_profiles sp ON sp.user_id = u.id
-       WHERE a.drive_id = $1 AND u.department_id = $2
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+       WHERE a.drive_id = $1
+         AND u.department_id = $2
+         AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
        ORDER BY sp.register_no ASC
        LIMIT $3 OFFSET $4`,
       [driveId, deptId, pagination.limit, pagination.offset],
@@ -309,12 +345,116 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           status: r.status,
+          formStatus: r.form_status,
           appliedAt: r.applied_at,
         })),
         Number(totalRes.rows[0]!.count),
         pagination,
       ),
     );
+  });
+
+  // Read-only company form statuses for own course only (no screenshot/proof access).
+  router.get('/drives/:driveId/form-tracking', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    await requireOwnDeptDrive(driveId, deptId);
+    const pagination = parsePagination(req.query);
+    const onlyNotSubmitted = req.query.filter === 'not_submitted';
+
+    const driveRes = await deps.db.query<{
+      registration_type: 'in_portal' | 'company_form';
+      max_arrears: number | null;
+    }>(
+      'SELECT registration_type::text AS registration_type, max_arrears FROM drives WHERE id = $1 AND deleted_at IS NULL',
+      [driveId],
+    );
+    const drive = driveRes.rows[0];
+    if (!drive) {
+      throw new AppError(404, 'Drive not found.');
+    }
+
+    const baseFilter = `
+      u.department_id = $2
+      AND u.role = 'student'
+      AND u.is_active
+      AND u.deleted_at IS NULL
+      AND (
+        (
+          EXISTS (SELECT 1 FROM drive_batches db WHERE db.drive_id = $1 AND db.batch_year = sp.batch_year)
+          AND ($3::int IS NULL OR sp.arrears <= $3::int)
+        )
+        OR ft.id IS NOT NULL
+        OR a.id IS NOT NULL
+      )
+      ${onlyNotSubmitted ? "AND (ft.form_status IS NULL OR ft.form_status IN ('link_opened', 'rejected'))" : ''}
+    `;
+
+    const totalRes = await deps.db.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = $1 AND ft.student_id = u.id
+       LEFT JOIN applications a ON a.drive_id = $1 AND a.student_id = u.id
+       WHERE ${baseFilter}`,
+      [driveId, deptId, drive.max_arrears],
+    );
+
+    const rowsRes = await deps.db.query<{
+      student_id: string;
+      name: string;
+      email: string;
+      register_no: string;
+      batch_year: number;
+      form_status: string | null;
+      rejection_reason: string | null;
+      submitted_at: string | null;
+      reviewed_at: string | null;
+      confirmed_via: string | null;
+      application_status: string | null;
+    }>(
+      `SELECT
+         u.id::text AS student_id,
+         u.name,
+         u.email,
+         sp.register_no,
+         sp.batch_year,
+         ft.form_status::text AS form_status,
+         ft.rejection_reason,
+         ft.submitted_at::text AS submitted_at,
+         ft.reviewed_at::text AS reviewed_at,
+         ft.confirmed_via,
+         a.status::text AS application_status
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = $1 AND ft.student_id = u.id
+       LEFT JOIN applications a ON a.drive_id = $1 AND a.student_id = u.id
+       WHERE ${baseFilter}
+       ORDER BY sp.register_no ASC
+       LIMIT $4 OFFSET $5`,
+      [driveId, deptId, drive.max_arrears, pagination.limit, pagination.offset],
+    );
+
+    res.status(200).json({
+      registrationType: drive.registration_type,
+      ...buildPaginated(
+        rowsRes.rows.map((r) => ({
+          studentId: r.student_id,
+          name: r.name,
+          email: r.email,
+          registerNo: r.register_no,
+          batchYear: r.batch_year,
+          formStatus: r.form_status ?? 'not_registered',
+          rejectionReason: r.rejection_reason,
+          submittedAt: r.submitted_at,
+          reviewedAt: r.reviewed_at,
+          confirmedVia: r.confirmed_via,
+          applicationStatus: r.application_status,
+        })),
+        Number(totalRes.rows[0]!.count),
+        pagination,
+      ),
+    });
   });
 
   router.get('/drives/:driveId/results', async (req, res) => {

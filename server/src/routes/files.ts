@@ -24,7 +24,7 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
       original_name: string;
       mime_type: string;
       size_bytes: string;
-      purpose: 'student_resume' | 'drive_attachment' | 'prep_material';
+      purpose: 'student_resume' | 'drive_attachment' | 'prep_material' | 'form_proof';
       owner_id: string;
       drive_id: string | null;
     }>(
@@ -53,6 +53,12 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
       const isOfficerOrAdmin = authUser.role === 'admin' || authUser.role === 'super_admin';
       if (!isOwnerStudent && !isOfficerOrAdmin) {
         throw new AppError(403, 'You do not have permission to download this resume.');
+      }
+    } else if (file.purpose === 'form_proof') {
+      const isOwnerStudent = authUser.role === 'student' && authUser.id === file.owner_id;
+      const isOfficerOrAdmin = authUser.role === 'admin' || authUser.role === 'super_admin';
+      if (!isOwnerStudent && !isOfficerOrAdmin) {
+        throw new AppError(403, 'You do not have permission to view this submission screenshot.');
       }
     } else if (file.purpose === 'drive_attachment') {
       if (!file.drive_id) {
@@ -101,8 +107,9 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
     const safeName = sanitizeOriginalFilename(file.original_name);
     const allowInline =
       req.query.inline === '1' &&
-      file.purpose === 'student_resume' &&
-      file.mime_type === 'application/pdf';
+      ((file.purpose === 'student_resume' && file.mime_type === 'application/pdf') ||
+        (file.purpose === 'form_proof' &&
+          ['image/png', 'image/jpeg', 'application/pdf'].includes(file.mime_type)));
 
     res.setHeader('Content-Type', file.mime_type);
     res.setHeader('Content-Length', file.size_bytes);

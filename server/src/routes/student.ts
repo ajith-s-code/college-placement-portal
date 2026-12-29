@@ -16,6 +16,7 @@ export interface StudentRouterDeps {
   db: DbPool;
   storage: FileStorage;
   maxResumeBytes: number;
+  maxFormProofBytes: number;
   appBaseUrl: string;
   authTokenExpiryHours: number;
 }
@@ -76,6 +77,11 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
   const resumeUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: deps.maxResumeBytes, files: 1 },
+  });
+
+  const proofUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: deps.maxFormProofBytes, files: 1 },
   });
 
   router.get('/profile', async (req, res) => {
@@ -568,8 +574,12 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       drive_date: string;
       deadline: string;
       max_arrears: number | null;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
       application_id: string | null;
       application_status: string | null;
+      form_status: string | null;
+      rejection_reason: string | null;
       round_count: string;
     }>(
       `SELECT
@@ -581,13 +591,18 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
          d.max_arrears,
+         d.registration_type::text AS registration_type,
+         d.registration_url,
          a.id::text AS application_id,
          a.status::text AS application_status,
-         (SELECT count(*)::text FROM drive_rounds r WHERE r.drive_id = d.id) AS round_count
+         ft.form_status::text AS form_status,
+         ft.rejection_reason,
+         (SELECT count(*)::text FROM drive_rounds r WHERE r.drive_id = d.id AND r.deleted_at IS NULL) AS round_count
        FROM eligible_drives e
        JOIN drives d ON d.id = e.drive_id
        JOIN companies c ON c.id = d.company_id
        LEFT JOIN applications a ON a.drive_id = d.id AND a.student_id = $1
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = d.id AND ft.student_id = $1
        WHERE e.student_id = $1 AND d.deadline >= now()
        ORDER BY d.deadline ASC, d.id ASC
        LIMIT $2 OFFSET $3`,
@@ -605,6 +620,10 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           driveDate: r.drive_date,
           deadline: r.deadline,
           maxArrears: r.max_arrears,
+          registrationType: r.registration_type,
+          registrationUrl: r.registration_url,
+          formStatus: r.form_status ?? 'not_registered',
+          rejectionReason: r.rejection_reason,
           roundCount: Number(r.round_count),
           applicationId: r.application_id,
           applicationStatus: r.application_status,
@@ -624,6 +643,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       `SELECT (
          EXISTS (SELECT 1 FROM eligible_drives e WHERE e.drive_id = $1 AND e.student_id = $2)
          OR EXISTS (SELECT 1 FROM applications a WHERE a.drive_id = $1 AND a.student_id = $2)
+         OR EXISTS (SELECT 1 FROM drive_form_tracking ft WHERE ft.drive_id = $1 AND ft.student_id = $2)
        ) AS allowed`,
       [driveId, userId],
     );
@@ -643,11 +663,23 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       deadline: string;
       max_arrears: number | null;
       status: string;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
       company_name: string;
       company_website: string | null;
       is_open: boolean;
       application_id: string | null;
       application_status: string | null;
+      share_consent: boolean | null;
+      form_status: string | null;
+      form_proof_file_id: string | null;
+      form_rejection_reason: string | null;
+      form_share_consent: boolean | null;
+      first_submitted_at: string | null;
+      form_submitted_at: string | null;
+      form_reviewed_at: string | null;
+      can_resubmit: boolean;
+      resubmit_deadline: string | null;
     }>(
       `SELECT
          d.id::text AS id,
@@ -660,14 +692,48 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.deadline::text AS deadline,
          d.max_arrears,
          d.status::text AS status,
+         d.registration_type::text AS registration_type,
+         d.registration_url,
          c.name AS company_name,
          c.website AS company_website,
          (d.status = 'published' AND d.deadline >= now()) AS is_open,
          a.id::text AS application_id,
-         a.status::text AS application_status
+         a.status::text AS application_status,
+         a.share_consent,
+         ft.form_status::text AS form_status,
+         ft.proof_file_id::text AS form_proof_file_id,
+         ft.rejection_reason AS form_rejection_reason,
+         ft.share_consent AS form_share_consent,
+         ft.first_submitted_at::text AS first_submitted_at,
+         ft.submitted_at::text AS form_submitted_at,
+         ft.reviewed_at::text AS form_reviewed_at,
+         (
+           d.registration_type = 'company_form'
+           AND d.deleted_at IS NULL
+           AND (a.status IS NULL OR a.status <> 'withdrawn')
+           AND (
+             (d.status = 'published' AND d.deadline >= now())
+             OR (
+               ft.form_status = 'rejected'
+               AND ft.first_submitted_at IS NOT NULL
+               AND ft.first_submitted_at <= d.deadline
+               AND ft.reviewed_at IS NOT NULL
+               AND ft.reviewed_at + interval '48 hours' >= now()
+             )
+           )
+         ) AS can_resubmit,
+         CASE
+           WHEN ft.form_status = 'rejected'
+             AND ft.first_submitted_at IS NOT NULL
+             AND ft.first_submitted_at <= d.deadline
+             AND ft.reviewed_at IS NOT NULL
+           THEN GREATEST(d.deadline, ft.reviewed_at + interval '48 hours')::text
+           ELSE d.deadline::text
+         END AS resubmit_deadline
        FROM drives d
        JOIN companies c ON c.id = d.company_id
        LEFT JOIN applications a ON a.drive_id = d.id AND a.student_id = $2
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = d.id AND ft.student_id = $2
        WHERE d.id = $1`,
       [driveId, userId],
     );
@@ -723,11 +789,24 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         deadline: drive.deadline,
         maxArrears: drive.max_arrears,
         status: drive.status,
+        registrationType: drive.registration_type,
+        registrationUrl: drive.registration_url,
         isOpen: drive.is_open,
         companyName: drive.company_name,
         companyWebsite: drive.company_website,
         applicationId: drive.application_id,
         applicationStatus: drive.application_status,
+        shareConsent:
+          drive.registration_type === 'company_form'
+            ? Boolean(drive.form_share_consent)
+            : Boolean(drive.share_consent),
+        formStatus: drive.form_status ?? 'not_registered',
+        formProofFileId: drive.form_proof_file_id,
+        formRejectionReason: drive.form_rejection_reason,
+        formSubmittedAt: drive.form_submitted_at,
+        formReviewedAt: drive.form_reviewed_at,
+        canResubmit: drive.can_resubmit,
+        resubmitDeadline: drive.resubmit_deadline,
         rounds: roundsRes.rows.map((r) => ({
           id: r.id,
           roundNo: r.round_no,
@@ -765,7 +844,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       drive_date: string;
       deadline: string;
       drive_status: string;
+      registration_type: 'in_portal' | 'company_form';
       application_status: string;
+      form_status: string | null;
       applied_at: string;
       updated_at: string;
       can_withdraw: boolean;
@@ -782,7 +863,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
          d.status::text AS drive_status,
+         d.registration_type::text AS registration_type,
          a.status::text AS application_status,
+         ft.form_status::text AS form_status,
          a.applied_at::text AS applied_at,
          a.updated_at::text AS updated_at,
          (a.status = 'registered' AND d.status = 'published' AND d.deleted_at IS NULL AND d.deadline >= now()) AS can_withdraw,
@@ -811,6 +894,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
        FROM applications a
        JOIN drives d ON d.id = a.drive_id
        JOIN companies c ON c.id = d.company_id
+       LEFT JOIN drive_form_tracking ft ON ft.drive_id = d.id AND ft.student_id = $1
        WHERE a.student_id = $1
        ORDER BY a.updated_at DESC, a.id DESC
        LIMIT $2 OFFSET $3`,
@@ -829,7 +913,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           driveDate: r.drive_date,
           deadline: r.deadline,
           driveStatus: r.drive_status,
+          registrationType: r.registration_type,
           status: r.application_status,
+          formStatus: r.form_status,
           appliedAt: r.applied_at,
           updatedAt: r.updated_at,
           canWithdraw: r.can_withdraw,
@@ -845,9 +931,24 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
   router.post('/drives/:driveId/register', async (req, res) => {
     const userId = req.auth!.user.id;
     const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const shareConsent = req.body?.shareConsent === true;
 
     try {
       const result = await deps.db.withTransaction(async (client) => {
+        const driveCheck = await client.query<{ registration_type: 'in_portal' | 'company_form' }>(
+          'SELECT registration_type::text AS registration_type FROM drives WHERE id = $1 AND deleted_at IS NULL',
+          [driveId],
+        );
+        if (!driveCheck.rows[0]) {
+          throw new AppError(404, 'Drive not found.');
+        }
+        if (driveCheck.rows[0].registration_type === 'company_form') {
+          throw new AppError(
+            400,
+            'This drive uses an external company form. Open the company link and upload your submission proof instead.',
+          );
+        }
+
         const existingRes = await client.query<{ id: string; status: string }>(
           'SELECT id::text AS id, status::text AS status FROM applications WHERE drive_id = $1 AND student_id = $2',
           [driveId, userId],
@@ -861,29 +962,31 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           // Re-register by updating existing row (DB trigger checks eligibility & deadline).
           const updated = await client.query<{ id: string; status: string }>(
             `UPDATE applications
-             SET status = 'registered'
+             SET status = 'registered',
+                 share_consent = $2,
+                 share_consent_at = CASE WHEN $2 THEN now() ELSE NULL END
              WHERE id = $1
              RETURNING id::text AS id, status::text AS status`,
-            [existing.id],
+            [existing.id, shareConsent],
           );
           await writeAuditLog(client, {
             actorId: userId,
             action: 'application.reregistered',
-            details: { driveId, applicationId: existing.id },
+            details: { driveId, applicationId: existing.id, shareConsent },
           });
           return { application: updated.rows[0]!, reregistered: true };
         }
 
         const inserted = await client.query<{ id: string; status: string }>(
-          `INSERT INTO applications (drive_id, student_id)
-           VALUES ($1, $2)
+          `INSERT INTO applications (drive_id, student_id, share_consent, share_consent_at)
+           VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END)
            RETURNING id::text AS id, status::text AS status`,
-          [driveId, userId],
+          [driveId, userId, shareConsent],
         );
         await writeAuditLog(client, {
           actorId: userId,
           action: 'application.registered',
-          details: { driveId, applicationId: inserted.rows[0]!.id },
+          details: { driveId, applicationId: inserted.rows[0]!.id, shareConsent },
         });
         return { application: inserted.rows[0]!, reregistered: false };
       });
@@ -893,6 +996,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           id: result.application.id,
           driveId,
           status: result.application.status,
+          shareConsent,
           reregistered: result.reregistered,
         },
       });
@@ -906,6 +1010,308 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       throw err;
     }
   });
+
+  // Allow student to update share consent for an existing application or company-form submission.
+  router.patch('/drives/:driveId/consent', async (req, res) => {
+    const userId = req.auth!.user.id;
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const schema = z.object({ shareConsent: z.boolean() }).strict();
+    const input = schema.parse(req.body);
+
+    await deps.db.withTransaction(async (client) => {
+      const driveRes = await client.query<{ registration_type: 'in_portal' | 'company_form' }>(
+        'SELECT registration_type::text AS registration_type FROM drives WHERE id = $1 AND deleted_at IS NULL',
+        [driveId],
+      );
+      const drive = driveRes.rows[0];
+      if (!drive) {
+        throw new AppError(404, 'Drive not found.');
+      }
+
+      if (drive.registration_type === 'company_form') {
+        const updated = await client.query(
+          `UPDATE drive_form_tracking
+           SET share_consent = $3,
+               share_consent_at = CASE WHEN $3 THEN now() ELSE NULL END
+           WHERE drive_id = $1 AND student_id = $2
+           RETURNING id`,
+          [driveId, userId, input.shareConsent],
+        );
+        if (!updated.rows[0]) {
+          throw new AppError(404, 'No company form submission found for this drive.');
+        }
+      } else {
+        const updated = await client.query(
+          `UPDATE applications
+           SET share_consent = $3,
+               share_consent_at = CASE WHEN $3 THEN now() ELSE NULL END
+           WHERE drive_id = $1 AND student_id = $2 AND status <> 'withdrawn'
+           RETURNING id`,
+          [driveId, userId, input.shareConsent],
+        );
+        if (!updated.rows[0]) {
+          throw new AppError(404, 'No active application found for this drive.');
+        }
+      }
+    });
+
+    res.status(200).json({ shareConsent: input.shareConsent });
+  });
+
+  // Record that student opened the external company form link.
+  // NEVER creates an applications row or counts as registering.
+  router.post('/drives/:driveId/form-opened', async (req, res) => {
+    const userId = req.auth!.user.id;
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+
+    const status = await deps.db.withTransaction(async (client) => {
+      const eligibleRes = await client.query<{ registration_type: 'in_portal' | 'company_form' }>(
+        `SELECT d.registration_type::text AS registration_type
+         FROM eligible_drives e
+         JOIN drives d ON d.id = e.drive_id
+         WHERE e.drive_id = $1 AND e.student_id = $2 AND d.deadline >= now()`,
+        [driveId, userId],
+      );
+      const drive = eligibleRes.rows[0];
+      if (!drive) {
+        throw new AppError(403, 'You are not eligible for this drive or registration has closed.');
+      }
+      if (drive.registration_type !== 'company_form') {
+        throw new AppError(400, 'This drive uses in-portal registration.');
+      }
+
+      const existing = await client.query<{ form_status: string }>(
+        'SELECT form_status::text AS form_status FROM drive_form_tracking WHERE drive_id = $1 AND student_id = $2',
+        [driveId, userId],
+      );
+      if (existing.rows[0]) {
+        return existing.rows[0].form_status;
+      }
+
+      await client.query(
+        `INSERT INTO drive_form_tracking (drive_id, student_id, form_status, link_opened_at)
+         VALUES ($1, $2, 'link_opened', now())
+         ON CONFLICT (drive_id, student_id) DO NOTHING`,
+        [driveId, userId],
+      );
+      return 'link_opened';
+    });
+
+    res.status(200).json({ formStatus: status });
+  });
+
+  // Student submits proof screenshot (PNG, JPG, or PDF) after filling out company form.
+  router.post(
+    '/drives/:driveId/form-submitted',
+    proofUpload.single('file'),
+    async (req, res) => {
+      const userId = req.auth!.user.id;
+      const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+      const shareConsent =
+        req.body?.shareConsent === true ||
+        String(req.body?.shareConsent ?? '').toLowerCase() === 'true';
+
+      const validated = validateUploadedFile({
+        file: req.file,
+        allowedTypes: ['png', 'jpeg', 'pdf'],
+        maxBytes: deps.maxFormProofBytes,
+        label: 'proof screenshot',
+      });
+
+      await deps.storage.put(validated.storageKey, req.file!.buffer);
+      let oldProofKey: string | null = null;
+
+      try {
+        const result = await deps.db.withTransaction(async (client) => {
+          const driveRes = await client.query<{
+            registration_type: 'in_portal' | 'company_form';
+            status: string;
+            deadline: string;
+            deadline_open: boolean;
+            max_arrears: number | null;
+          }>(
+            `SELECT registration_type::text AS registration_type,
+                    status::text AS status,
+                    deadline::text AS deadline,
+                    (status = 'published' AND deadline >= now()) AS deadline_open,
+                    max_arrears
+             FROM drives
+             WHERE id = $1 AND deleted_at IS NULL`,
+            [driveId],
+          );
+          const drive = driveRes.rows[0];
+          if (!drive) {
+            throw new AppError(404, 'Drive not found.');
+          }
+          if (drive.registration_type !== 'company_form') {
+            throw new AppError(400, 'This drive uses in-portal registration.');
+          }
+
+          // Check basic eligibility (course, batch, arrears, active student).
+          const eligBasic = await client.query(
+            `SELECT 1
+             FROM users u
+             JOIN student_profiles s ON s.user_id = u.id
+             JOIN drive_departments dd ON dd.drive_id = $1 AND dd.department_id = u.department_id
+             JOIN drive_batches db ON db.drive_id = $1 AND db.batch_year = s.batch_year
+             WHERE u.id = $2
+               AND u.role = 'student'
+               AND u.is_active
+               AND u.deleted_at IS NULL
+               AND ($3::int IS NULL OR s.arrears <= $3::int)`,
+            [driveId, userId, drive.max_arrears],
+          );
+          if (!eligBasic.rows[0]) {
+            throw new AppError(403, 'You are not eligible for this drive.');
+          }
+
+          const existingTrackRes = await client.query<{
+            id: string;
+            form_status: string;
+            proof_file_id: string | null;
+            old_storage_key: string | null;
+            in_grace_window: boolean;
+          }>(
+            `SELECT ft.id::text AS id,
+                    ft.form_status::text AS form_status,
+                    ft.proof_file_id::text AS proof_file_id,
+                    sf.storage_key AS old_storage_key,
+                    (
+                      ft.form_status = 'rejected'
+                      AND ft.first_submitted_at IS NOT NULL
+                      AND ft.first_submitted_at <= $3::timestamptz
+                      AND ft.reviewed_at IS NOT NULL
+                      AND ft.reviewed_at + interval '48 hours' >= now()
+                    ) AS in_grace_window
+             FROM drive_form_tracking ft
+             LEFT JOIN stored_files sf ON sf.id = ft.proof_file_id
+             WHERE ft.drive_id = $1 AND ft.student_id = $2
+             FOR UPDATE OF ft`,
+            [driveId, userId, drive.deadline],
+          );
+          const existingTrack = existingTrackRes.rows[0];
+          const isResubmit = existingTrack?.form_status === 'rejected';
+
+          if (!drive.deadline_open && !existingTrack?.in_grace_window) {
+            throw new AppError(
+              403,
+              isResubmit
+                ? 'Your 48-hour resubmission window has closed.'
+                : 'Registration deadline has passed or this drive is closed.',
+            );
+          }
+
+          if (existingTrack?.form_status === 'confirmed') {
+            throw new AppError(409, 'Your submission has already been confirmed.');
+          }
+
+          const existingAppRes = await client.query<{ id: string; status: string }>(
+            'SELECT id::text AS id, status::text AS status FROM applications WHERE drive_id = $1 AND student_id = $2',
+            [driveId, userId],
+          );
+          const existingApp = existingAppRes.rows[0];
+
+          if (existingApp) {
+            if (existingApp.status === 'withdrawn') {
+              if (!drive.deadline_open) {
+                throw new AppError(403, 'Cannot re-register after the deadline.');
+              }
+              await client.query(
+                `UPDATE applications
+                 SET status = 'registered',
+                     share_consent = $2,
+                     share_consent_at = CASE WHEN $2 THEN now() ELSE NULL END
+                 WHERE id = $1`,
+                [existingApp.id, shareConsent],
+              );
+            } else {
+              await client.query(
+                `UPDATE applications
+                 SET share_consent = $2,
+                     share_consent_at = CASE WHEN $2 THEN now() ELSE NULL END
+                 WHERE id = $1`,
+                [existingApp.id, shareConsent],
+              );
+            }
+          } else {
+            await client.query(
+              `INSERT INTO applications (drive_id, student_id, share_consent, share_consent_at)
+               VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END)`,
+              [driveId, userId, shareConsent],
+            );
+          }
+
+          const fileRes = await client.query<{ id: string }>(
+            `INSERT INTO stored_files (
+               storage_key, original_name, mime_type, size_bytes, sha256,
+               purpose, owner_id, drive_id
+             )
+             VALUES ($1, $2, $3, $4, $5, 'form_proof', $6, $7)
+             RETURNING id::text AS id`,
+            [
+              validated.storageKey,
+              validated.originalName,
+              validated.mimeType,
+              validated.sizeBytes,
+              validated.sha256,
+              userId,
+              driveId,
+            ],
+          );
+          const proofFileId = fileRes.rows[0]!.id;
+
+          if (existingTrack) {
+            oldProofKey = existingTrack.old_storage_key;
+            await client.query(
+              `UPDATE drive_form_tracking
+               SET form_status = 'submitted',
+                   first_submitted_at = COALESCE(first_submitted_at, now()),
+                   submitted_at = now(),
+                   proof_file_id = $2,
+                   share_consent = $3,
+                   share_consent_at = CASE WHEN $3 THEN now() ELSE NULL END,
+                   reviewed_by = NULL,
+                   reviewed_at = NULL,
+                   rejection_reason = NULL,
+                   confirmed_via = NULL
+               WHERE id = $1`,
+              [existingTrack.id, proofFileId, shareConsent],
+            );
+            if (existingTrack.proof_file_id) {
+              await client.query('DELETE FROM stored_files WHERE id = $1', [
+                existingTrack.proof_file_id,
+              ]);
+            }
+          } else {
+            await client.query(
+              `INSERT INTO drive_form_tracking (
+                 drive_id, student_id, form_status, first_submitted_at, submitted_at,
+                 proof_file_id, share_consent, share_consent_at
+               )
+               VALUES ($1, $2, 'submitted', now(), now(), $3, $4, CASE WHEN $4 THEN now() ELSE NULL END)`,
+              [driveId, userId, proofFileId, shareConsent],
+            );
+          }
+
+          await writeAuditLog(client, {
+            actorId: userId,
+            action: isResubmit ? 'form.resubmitted' : 'form.submitted',
+            details: { driveId, proofFileId, shareConsent },
+          });
+
+          return { formStatus: 'submitted' as const, proofFileId, shareConsent };
+        });
+
+        if (oldProofKey) {
+          await deps.storage.delete(oldProofKey).catch(() => {});
+        }
+        res.status(200).json(result);
+      } catch (err) {
+        await deps.storage.delete(validated.storageKey).catch(() => {});
+        throw err;
+      }
+    },
+  );
 
   router.post('/drives/:driveId/withdraw', async (req, res) => {
     const userId = req.auth!.user.id;

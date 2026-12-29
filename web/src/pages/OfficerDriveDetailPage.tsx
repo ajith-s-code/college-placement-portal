@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { CompanyFormOfficerPanel } from '../components/CompanyFormOfficerPanel';
 import {
   DepartmentStreamPicker,
   type DepartmentOption,
@@ -29,7 +30,10 @@ interface DriveDetail {
   deadline: string;
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
+  registrationType: 'in_portal' | 'company_form';
+  registrationUrl: string | null;
   matchingStudentCount?: number;
+  consentedExportCount?: number;
   departments: Array<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>;
   batchYears: number[];
   rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
@@ -82,6 +86,8 @@ export function OfficerDriveDetailPage() {
   const [editBatchesText, setEditBatchesText] = useState('');
   const [editMaxArrears, setEditMaxArrears] = useState('');
   const [editDeadlineLocal, setEditDeadlineLocal] = useState('');
+  const [editRegType, setEditRegType] = useState<'in_portal' | 'company_form'>('in_portal');
+  const [editRegUrl, setEditRegUrl] = useState('');
 
   const [confirmStatus, setConfirmStatus] = useState<'published' | 'closed' | 'cancelled' | null>(
     null,
@@ -107,6 +113,8 @@ export function OfficerDriveDetailPage() {
       setEditBatchesText(d.batchYears.join(', '));
       setEditMaxArrears(d.maxArrears === null ? '' : String(d.maxArrears));
       setEditDeadlineLocal(toDatetimeLocalValue(d.deadline));
+      setEditRegType(d.registrationType ?? 'in_portal');
+      setEditRegUrl(d.registrationUrl ?? '');
       setRounds(
         d.rounds.map((r) => ({
           roundNo: r.roundNo,
@@ -148,6 +156,8 @@ export function OfficerDriveDetailPage() {
             batchYears: parsedBatches,
             maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
             deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
+            registrationType: editRegType,
+            registrationUrl: editRegType === 'company_form' ? editRegUrl.trim() : null,
           }),
         },
       );
@@ -318,6 +328,24 @@ export function OfficerDriveDetailPage() {
                       Currently eligible students: {drive.matchingStudentCount}
                     </p>
                   )}
+                  <p className="mt-1 text-sm text-ink">
+                    <strong>Registration:</strong>{' '}
+                    {drive.registrationType === 'company_form' ? 'Company form' : 'In portal'}
+                    {drive.registrationType === 'company_form' && drive.registrationUrl && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <a
+                          href={drive.registrationUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-board underline underline-offset-2"
+                        >
+                          Open form link
+                        </a>
+                      </>
+                    )}
+                  </p>
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
@@ -401,6 +429,39 @@ export function OfficerDriveDetailPage() {
                         className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
                       />
                     </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="edit-reg-type" className="block text-sm font-semibold text-ink">
+                        Registration type
+                      </label>
+                      <select
+                        id="edit-reg-type"
+                        value={editRegType}
+                        onChange={(e) => setEditRegType(e.target.value as 'in_portal' | 'company_form')}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      >
+                        <option value="in_portal">In portal</option>
+                        <option value="company_form">Company form</option>
+                      </select>
+                    </div>
+                    {editRegType === 'company_form' && (
+                      <div>
+                        <label htmlFor="edit-reg-url" className="block text-sm font-semibold text-ink">
+                          Company form link (https://)
+                        </label>
+                        <input
+                          id="edit-reg-url"
+                          type="url"
+                          required
+                          value={editRegUrl}
+                          onChange={(e) => setEditRegUrl(e.target.value)}
+                          placeholder="https://company.example/apply"
+                          className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <DepartmentStreamPicker
@@ -679,6 +740,45 @@ export function OfficerDriveDetailPage() {
                 </form>
               </div>
             </section>
+
+            {/* Export for company (consenting students only) */}
+            <section className="border border-ink bg-paper">
+              <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
+                <h2 className="font-board text-lg font-bold text-paper">Export for company</h2>
+              </div>
+              <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <p className="text-sm text-ink">
+                  Includes only registered students who agreed to share their details (
+                  <strong>{drive.consentedExportCount ?? 0}</strong> consenting). CSV protects
+                  against spreadsheet formula injection.
+                </p>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <a
+                    href={`/api/officer/drives/${drive.id}/export/students.csv`}
+                    download
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3.5 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Download CSV
+                  </a>
+                  <a
+                    href={`/api/officer/drives/${drive.id}/export/resumes.zip`}
+                    download
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[2px] bg-board px-3.5 py-1.5 text-sm font-semibold text-paper hover:bg-ink"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    Download resumes (ZIP)
+                  </a>
+                </div>
+              </div>
+            </section>
+
+            {drive.registrationType === 'company_form' && (
+              <CompanyFormOfficerPanel
+                driveId={drive.id}
+                onChanged={() => void loadDrive(false)}
+              />
+            )}
 
             {/* Applicants */}
             <section className="border border-ink bg-paper">

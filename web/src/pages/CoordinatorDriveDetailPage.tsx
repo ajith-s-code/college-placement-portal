@@ -2,13 +2,14 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { CompanyFormCoordinatorPanel } from '../components/CompanyFormCoordinatorPanel';
 import { EmptyState, ErrorBanner, LoadingBoard } from '../components/FeedbackStates';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCgpa } from '../lib/format';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
-type DetailTab = 'not-registered' | 'registered' | 'results';
+type DetailTab = 'not-registered' | 'registered' | 'results' | 'form-tracking';
 
 interface CoordinatorDriveSummary {
   id: string;
@@ -19,6 +20,7 @@ interface CoordinatorDriveSummary {
   driveDate: string;
   deadline: string;
   status: string;
+  registrationType?: 'in_portal' | 'company_form';
   eligibleCount: number;
   registeredCount: number;
 }
@@ -183,6 +185,9 @@ export function CoordinatorDriveDetailPage() {
                 { id: 'not-registered' as const, label: `Not registered (${notRegTotal})` },
                 { id: 'registered' as const, label: `Registered (${regTotal})` },
                 { id: 'results' as const, label: `Results (${resTotal})` },
+                ...(drive?.registrationType === 'company_form'
+                  ? [{ id: 'form-tracking' as const, label: 'Company form status' }]
+                  : []),
               ].map((tab) => {
                 const selected = activeTab === tab.id;
                 return (
@@ -203,6 +208,10 @@ export function CoordinatorDriveDetailPage() {
                 );
               })}
             </div>
+
+            {activeTab === 'form-tracking' && driveId && (
+              <CompanyFormCoordinatorPanel driveId={driveId} />
+            )}
 
             {activeTab === 'not-registered' && (
               <section aria-label="Eligible students who have not registered" className="space-y-3">

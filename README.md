@@ -93,7 +93,7 @@ DEV_STUDENT_PASSWORD=<YOUR_DEV_STUDENT_PASSWORD_12_PLUS_CHARS>
 
 ### 4. Run database migrations
 
-This creates all tables, views, triggers, and rules (`001` through `015`). It is safe to re-run and never deletes existing data.
+This creates all tables, views, triggers, and rules (`001` through `016`). It is safe to re-run and never deletes existing data.
 
 ```powershell
 npm.cmd run db:migrate
@@ -158,7 +158,7 @@ With `EMAIL_MODE=console`, activation links, password reset links, and alert ema
 ## Project layout
 
 ```text
-migrations/        Ordered SQL migrations (001_initial_schema.sql – 015_...)
+migrations/        Ordered SQL migrations (001_initial_schema.sql – 016_...)
 server/            Express 5 + TypeScript API, auth, RBAC, storage, worker
   src/
     auth/          Argon2id hashing, sessions, tokens, Turnstile, audit log
