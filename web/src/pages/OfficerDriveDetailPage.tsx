@@ -34,6 +34,7 @@ interface DriveDetail {
   registrationUrl: string | null;
   matchingStudentCount?: number;
   consentedExportCount?: number;
+  consentedMissingResumeCount?: number;
   departments: Array<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>;
   batchYears: number[];
   rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
@@ -747,11 +748,26 @@ export function OfficerDriveDetailPage() {
                 <h2 className="font-board text-lg font-bold text-paper">Export for company</h2>
               </div>
               <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <p className="text-sm text-ink">
-                  Includes only registered students who agreed to share their details (
-                  <strong>{drive.consentedExportCount ?? 0}</strong> consenting). CSV protects
-                  against spreadsheet formula injection.
-                </p>
+                <div className="space-y-1 text-sm text-ink">
+                  <p>
+                    Includes only registered students who agreed to share their details (
+                    <strong>{drive.consentedExportCount ?? 0}</strong> consenting). CSV protects
+                    against spreadsheet formula injection.
+                  </p>
+                  {(drive.consentedMissingResumeCount ?? 0) > 0 && (
+                    <p
+                      role="alert"
+                      className="inline-flex items-center gap-1.5 rounded-[2px] bg-amber px-2.5 py-1 text-xs font-bold text-ink"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      {drive.consentedMissingResumeCount}{' '}
+                      {drive.consentedMissingResumeCount === 1
+                        ? 'student has no resume uploaded'
+                        : 'students have no resume uploaded'}{' '}
+                      and will be left out of the ZIP.
+                    </p>
+                  )}
+                </div>
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <a
                     href={`/api/officer/drives/${drive.id}/export/students.csv`}

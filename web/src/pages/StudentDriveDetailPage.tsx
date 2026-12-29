@@ -61,6 +61,7 @@ export function StudentDriveDetailPage() {
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [shareConsent, setShareConsent] = useState(false);
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [showReplaceProof, setShowReplaceProof] = useState(false);
 
   const loadDrive = useCallback(async (showLoader = false) => {
     if (!driveId) return;
@@ -144,6 +145,7 @@ export function StudentDriveDetailPage() {
         body: formData,
       });
       setProofFile(null);
+      setShowReplaceProof(false);
       if (proofInputRef.current) proofInputRef.current.value = '';
       await loadDrive(false);
       setFeedback({
@@ -370,6 +372,19 @@ export function StudentDriveDetailPage() {
                     </p>
                   </div>
 
+                  {drive.formStatus === 'confirmed' && (
+                    <div
+                      role="status"
+                      className="border border-green border-l-4 border-l-green bg-paper px-4 py-3 text-sm text-ink"
+                    >
+                      <p className="font-bold text-green">Confirmed</p>
+                      <p className="mt-0.5 text-slate-muted">
+                        Your registration for {drive.companyName} is confirmed by the Placement
+                        Office. No further upload is needed.
+                      </p>
+                    </div>
+                  )}
+
                   {drive.formStatus === 'rejected' && drive.formRejectionReason && (
                     <div className="border border-red border-l-4 border-l-red bg-paper px-4 py-3 text-sm text-ink">
                       <p className="font-bold text-red">Submission rejected</p>
@@ -382,82 +397,113 @@ export function StudentDriveDetailPage() {
                     </div>
                   )}
 
-                  {drive.registrationUrl && drive.isOpen && drive.formStatus !== 'confirmed' && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenCompanyForm()}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[2px] border-2 border-board bg-paper px-5 py-2 text-sm font-semibold text-board hover:bg-paper/80"
-                      >
-                        <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                        Open company form
-                      </button>
+                  {drive.registrationUrl &&
+                    drive.isOpen &&
+                    drive.formStatus !== 'confirmed' &&
+                    drive.formStatus !== 'submitted' && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenCompanyForm()}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[2px] border-2 border-board bg-paper px-5 py-2 text-sm font-semibold text-board hover:bg-paper/80"
+                        >
+                          <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                          Open company form
+                        </button>
+                      </div>
+                    )}
+
+                  {drive.formProofFileId && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-ink">
+                      <p>
+                        Uploaded proof:{' '}
+                        <a
+                          href={`/api/files/${drive.formProofFileId}?inline=1`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-board underline underline-offset-2"
+                        >
+                          View screenshot
+                        </a>
+                        {drive.formSubmittedAt && (
+                          <span className="text-slate-muted">
+                            {' '}
+                            ({formatDateTime(drive.formSubmittedAt)})
+                          </span>
+                        )}
+                      </p>
+                      {drive.canResubmit && drive.formStatus === 'submitted' && !showReplaceProof && (
+                        <button
+                          type="button"
+                          onClick={() => setShowReplaceProof(true)}
+                          className="inline-flex min-h-[36px] items-center rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-surface-alt"
+                        >
+                          Replace screenshot
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {drive.formProofFileId && (
-                    <p className="text-sm text-ink">
-                      Uploaded proof:{' '}
-                      <a
-                        href={`/api/files/${drive.formProofFileId}?inline=1`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-board underline underline-offset-2"
+                  {drive.canResubmit &&
+                    drive.formStatus !== 'confirmed' &&
+                    (drive.formStatus !== 'submitted' || showReplaceProof) && (
+                      <form
+                        onSubmit={(e) => void handleSubmitProof(e)}
+                        className="space-y-3 border-t border-rule pt-4"
                       >
-                        View screenshot
-                      </a>
-                      {drive.formSubmittedAt && (
-                        <span className="text-slate-muted">
-                          {' '}
-                          ({formatDateTime(drive.formSubmittedAt)})
-                        </span>
-                      )}
-                    </p>
-                  )}
+                        <div>
+                          <label
+                            htmlFor="form-proof-file"
+                            className="block text-sm font-semibold text-ink"
+                          >
+                            Proof screenshot (PNG, JPG, or PDF, max 5 MB)
+                          </label>
+                          <input
+                            ref={proofInputRef}
+                            id="form-proof-file"
+                            type="file"
+                            accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
+                            onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
+                            className="mt-1 block min-h-[42px] w-full max-w-md rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="submit"
+                            disabled={busy || !proofFile}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[2px] bg-board px-5 py-2 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
+                          >
+                            <Upload className="h-4 w-4" aria-hidden="true" />
+                            {busy
+                              ? 'Uploading…'
+                              : drive.formStatus === 'rejected'
+                                ? 'Resubmit proof'
+                                : drive.formStatus === 'submitted'
+                                  ? 'Upload replacement'
+                                  : 'I have submitted'}
+                          </button>
+                          {drive.formStatus === 'submitted' && showReplaceProof && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setShowReplaceProof(false);
+                                setProofFile(null);
+                                if (proofInputRef.current) proofInputRef.current.value = '';
+                              }}
+                              className="min-h-[44px] rounded-[2px] border border-ink bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-alt"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    )}
 
-                  {drive.canResubmit && drive.formStatus !== 'confirmed' && (
-                    <form onSubmit={(e) => void handleSubmitProof(e)} className="space-y-3 border-t border-rule pt-4">
-                      <div>
-                        <label htmlFor="form-proof-file" className="block text-sm font-semibold text-ink">
-                          Proof screenshot (PNG, JPG, or PDF, max 5 MB)
-                        </label>
-                        <input
-                          ref={proofInputRef}
-                          id="form-proof-file"
-                          type="file"
-                          accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf"
-                          onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-                          className="mt-1 block min-h-[42px] w-full max-w-md rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
-                        />
-                      </div>
-                      <label className="flex items-start gap-2 text-sm text-ink">
-                        <input
-                          type="checkbox"
-                          checked={shareConsent}
-                          onChange={(e) => void handleToggleConsent(e.target.checked)}
-                          className="mt-1"
-                        />
-                        <span>
-                          I agree to share my contact details and resume with {drive.companyName}{' '}
-                          for this drive.
-                        </span>
-                      </label>
-                      <button
-                        type="submit"
-                        disabled={busy || !proofFile}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[2px] bg-board px-5 py-2 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
-                      >
-                        <Upload className="h-4 w-4" aria-hidden="true" />
-                        {busy
-                          ? 'Uploading…'
-                          : drive.formStatus === 'rejected'
-                            ? 'Resubmit proof'
-                            : 'I have submitted'}
-                      </button>
-                    </form>
-                  )}
-
-                  {(drive.formStatus === 'submitted' || drive.formStatus === 'confirmed') && (
+                  {/* Single sharing consent checkbox shown once (before, during, and after submitting) */}
+                  {(drive.canResubmit ||
+                    drive.formStatus === 'submitted' ||
+                    drive.formStatus === 'confirmed') && (
                     <label className="flex items-start gap-2 border-t border-rule pt-3 text-sm text-ink">
                       <input
                         type="checkbox"
@@ -466,7 +512,8 @@ export function StudentDriveDetailPage() {
                         className="mt-1"
                       />
                       <span>
-                        Share my contact details and resume with {drive.companyName}
+                        I agree to share my contact details and resume with {drive.companyName} for
+                        this drive.
                       </span>
                     </label>
                   )}

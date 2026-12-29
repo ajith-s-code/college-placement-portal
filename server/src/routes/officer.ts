@@ -481,10 +481,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
            AND (dr.max_arrears IS NULL OR s.arrears <= dr.max_arrears)`,
         [driveId],
       ),
-      deps.db.query<{ count: string }>(
-        `SELECT count(*)::text AS count
+      deps.db.query<{ total: string; missing_resume: string }>(
+        `SELECT
+           count(*)::text AS total,
+           count(*) FILTER (WHERE sp.resume_file_id IS NULL)::text AS missing_resume
          FROM applications a
          JOIN drives dr ON dr.id = a.drive_id
+         JOIN student_profiles sp ON sp.user_id = a.student_id
          LEFT JOIN drive_form_tracking ft ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
          WHERE a.drive_id = $1
            AND a.status <> 'withdrawn'
@@ -513,7 +516,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         registrationType: d.registration_type,
         registrationUrl: d.registration_url,
         matchingStudentCount: Number(matchRes.rows[0]!.count),
-        consentedExportCount: Number(consentedRes.rows[0]!.count),
+        consentedExportCount: Number(consentedRes.rows[0]!.total),
+        consentedMissingResumeCount: Number(consentedRes.rows[0]!.missing_resume),
         departments: deptsRes.rows,
         batchYears: batchesRes.rows.map((b) => b.batch_year),
         rounds: roundsRes.rows.map((r) => ({

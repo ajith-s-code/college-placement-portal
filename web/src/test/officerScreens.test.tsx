@@ -378,4 +378,60 @@ describe('Officer screens (Phase 6 part 2)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear aided' }));
     expect(screen.getByTestId('selected-count')).toHaveTextContent('3,4');
   });
+
+  it('OfficerDriveDetailPage warns how many consenting students have no resume for ZIP export', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      const auth = mockOfficerAuth(url);
+      if (auth) return auth;
+
+      if (url.endsWith('/api/officer/departments')) {
+        return jsonRes({ items: [] });
+      }
+      if (url.endsWith('/api/officer/drives/10')) {
+        return jsonRes({
+          drive: {
+            id: '10',
+            companyName: 'Zenith Softworks',
+            title: 'Engineer',
+            description: null,
+            location: 'Bengaluru',
+            packageDetails: '8 LPA',
+            driveEmail: null,
+            driveDate: '2027-02-15',
+            deadline: '2027-02-05T17:00:00Z',
+            maxArrears: 0,
+            status: 'published',
+            registrationType: 'in_portal',
+            registrationUrl: null,
+            matchingStudentCount: 5,
+            consentedExportCount: 3,
+            consentedMissingResumeCount: 2,
+            departments: [],
+            batchYears: [2026],
+            rounds: [],
+            attachments: [],
+          },
+        });
+      }
+      if (url.includes('/api/officer/drives/10/applications')) {
+        return jsonRes({ items: [] });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/officer/drives/10']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/officer/drives/:driveId" element={<OfficerDriveDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/2 students have no resume uploaded and will be left out of the ZIP\./i),
+    ).toBeInTheDocument();
+  });
 });

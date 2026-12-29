@@ -406,6 +406,35 @@ describe('Company registration form tracking and exports', () => {
       { register_no: '2026UCS004', share_consent: false, form_status: 'confirmed' },
     ]);
 
+    // Officer drive details reports consenting count and missing-resume count accurately
+    const detailBeforeConsent = await off.agent.get(`/api/officer/drives/${driveId}`);
+    expect(detailBeforeConsent.status).toBe(200);
+    expect(detailBeforeConsent.body.drive.consentedExportCount).toBe(1); // s1 (has resume)
+    expect(detailBeforeConsent.body.drive.consentedMissingResumeCount).toBe(0);
+
+    // If s3 (no resume uploaded) consents, missing-resume count becomes 1
+    expect(
+      (
+        await s3.agent
+          .patch(`/api/student/drives/${driveId}/consent`)
+          .set('X-CSRF-Token', s3.csrf)
+          .send({ shareConsent: true })
+      ).status,
+    ).toBe(200);
+    const detailWithMissing = await off.agent.get(`/api/officer/drives/${driveId}`);
+    expect(detailWithMissing.body.drive.consentedExportCount).toBe(2);
+    expect(detailWithMissing.body.drive.consentedMissingResumeCount).toBe(1);
+
+    // Reset s3 consent back to false so CSV/ZIP assertions remain strictly s1-only
+    expect(
+      (
+        await s3.agent
+          .patch(`/api/student/drives/${driveId}/consent`)
+          .set('X-CSRF-Token', s3.csrf)
+          .send({ shareConsent: false })
+      ).status,
+    ).toBe(200);
+
     // CSV export: ONLY consenting students (s1 only!) and formula injection escaped ('=SUM(1,1) Alice)
     const exportCsvRes = await off.agent.get(`/api/officer/drives/${driveId}/export/students.csv`);
     expect(exportCsvRes.status).toBe(200);

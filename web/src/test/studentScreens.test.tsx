@@ -376,4 +376,91 @@ describe('Student Phase 6 part 1 screens', () => {
       await screen.findByText('Change request sent to your Staff Coordinator.'),
     ).toBeInTheDocument();
   });
+
+  it('StudentDriveDetailPage company form shows one consent checkbox, hides upload behind Replace screenshot, and locks Confirmed state', async () => {
+    let formStatus: 'submitted' | 'confirmed' = 'submitted';
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      const auth = mockStudentAuth(url);
+      if (auth) return auth;
+
+      if (url.endsWith('/api/student/drives/20')) {
+        return jsonRes({
+          drive: {
+            id: '20',
+            title: 'Cloud Intern',
+            description: null,
+            location: 'Chennai',
+            packageDetails: '5 LPA',
+            driveEmail: null,
+            driveDate: '2027-03-01',
+            deadline: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+            maxArrears: 0,
+            status: 'published',
+            registrationType: 'company_form',
+            registrationUrl: 'https://company.example/form',
+            isOpen: true,
+            companyName: 'Skyline Tech',
+            companyWebsite: null,
+            applicationId: '501',
+            applicationStatus: 'registered',
+            shareConsent: true,
+            formStatus,
+            formProofFileId: 'proof-123',
+            formRejectionReason: null,
+            formSubmittedAt: '2027-02-05T11:30:00.000Z',
+            formReviewedAt: formStatus === 'confirmed' ? '2027-02-06T09:00:00.000Z' : null,
+            canResubmit: formStatus === 'submitted',
+            resubmitDeadline: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+            rounds: [],
+            attachments: [],
+          },
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/drives/20']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/drives/:driveId" element={<StudentDriveDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // Submitted state: exactly ONE sharing checkbox, upload form hidden behind Replace screenshot
+    expect(await screen.findByText('Submitted (not verified)')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.queryByLabelText(/proof screenshot/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace screenshot' }));
+    expect(screen.getByLabelText(/proof screenshot/i)).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText(/proof screenshot/i)).not.toBeInTheDocument();
+    unmount();
+
+    // Confirmed state: clear Confirmed notice, no upload form or Replace screenshot button, one checkbox
+    formStatus = 'confirmed';
+    render(
+      <MemoryRouter initialEntries={['/drives/20']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/drives/:driveId" element={<StudentDriveDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/is confirmed by the Placement Office/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replace screenshot' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/proof screenshot/i)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+  });
 });
