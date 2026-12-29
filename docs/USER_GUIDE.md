@@ -37,25 +37,30 @@ Your home screen is the **Board**, designed to show what needs your attention fi
 - Filter between **All** and **Unread**, mark individual alerts read, or click **Mark all read**.
 
 ### Profile
-- Check your register number, course, batch year, CGPA, and arrears. *(These academic fields cannot be edited by students—contact the Placement Officer if something is wrong.)*
-- Upload or replace your **resume (PDF only)**—visible only to you and Placement Officers (never Coordinators or other students).
+- Shows your **name**, **register number**, **email**, **course**, **batch year**, **CGPA**, and **resume**. *(Active arrears are kept internally for eligibility rules and are not shown on your profile.)*
+- Upload or replace your **resume (PDF only, max 5 MB)**—click **Open resume** to view it in a new tab or **Download PDF** to save it. Resumes are visible only to you and Placement Officers (never Staff Coordinators or other students).
+- **Change email address:** enter a new email and click **Send confirmation link**. Your old email stays active until you open the link sent to the new address and confirm it. Emails already in use are refused.
+- **Request academic record change:** submit changes to your **register number**, **course**, **batch year**, or **CGPA** (with an optional note). The **Staff Coordinator of your current course** reviews the request—your old values stay in effect until approved. Register numbers already in use are refused.
 - Click **Change password** to update your password and sign out any other devices.
 
 ---
 
-## 2. Coordinator (Read-only, own course only)
+## 2. Staff Coordinator (own course only)
 
-Coordinators can track participation and results **only for their assigned course**. You cannot edit drives, students, or results, and you cannot view student resumes or other courses.
+Staff Coordinators track participation, students, and results **only for their assigned course**. You cannot edit drives, upload results, view student resumes, or access other courses.
 
-### Follow-up list (`/coordinator`)
+### Drives (`/coordinator`)
 - Shows your course name (Computer Science always displays **Aided** or **Unaided**), a **Read-only view** badge, and summary totals: Active students, Open drives, Registrations, and Selected.
 - Each drive shows how many eligible students have registered and highlights pending follow-ups in amber (for example **4 not registered yet** on an open drive).
+- Click **View details** on any drive to see three tabs:
+  1. **Not registered** — eligible students from your course who have not applied yet (withdrawn students are marked **Withdrawn** so you can follow up).
+  2. **Registered** — everyone from your course who applied, with their current status and registration time.
+  3. **Results** — round-by-round outcomes (`Cleared`, `Not cleared`, `Absent`, or `Pending`) with the final round marked **(Final)**.
 
-### Drive follow-up (`/coordinator/drives/:id`)
-Click **View details** on any drive to see three tabs:
-1. **Not registered** — eligible students from your course who have not applied yet (withdrawn students are marked **Withdrawn** so you can follow up).
-2. **Registered** — everyone from your course who applied, with their current status and registration time.
-3. **Results** — round-by-round outcomes (`Cleared`, `Not cleared`, `Absent`, or `Pending`) with the final round marked **(Final)**.
+### Students (`/coordinator/students`)
+- **Pending profile change requests:** approve or reject student requests to change register number, course, batch year, or CGPA for students **currently in your course** (with an optional note). Students are notified automatically.
+- **Student list (read-only):** view name, register number, batch year, account status (**Not activated**, **Never signed in**, or **Last signed in** in India time), number of drives registered for, and any selection.
+- Search by name or register number, and filter by **Never signed in** or **Not registered for any drive**.
 
 ---
 
@@ -72,15 +77,15 @@ The officer workspace is an efficient posting and results desk covering all cour
 - Open a drive to:
   - **Edit eligibility** (if a drive is already published, newly eligible students are automatically notified without duplicates).
   - Add or reorder **Rounds** (mark at most **one** final round, and it must be the highest-numbered round).
-  - Upload **Attachments** (visible to officers, targeted-course coordinators, and eligible/applied students).
+  - Upload **Attachments** (visible to officers, targeted-course Staff Coordinators, and eligible/applied students).
   - **Publish drive** — review the pre-publish warning (shows how many active students match and warns if `0` match or if no courses are selected), then click **Confirm publish**.
   - Close or cancel a drive when needed.
 
 ### Students (`/officer/students`)
 - Search and browse students across courses and download their resumes (PDF).
 - **Import students by CSV:**
-  1. Upload a `.csv` file with columns: `name`, `email`, `register_no`, `department_code`, `batch_year`, `cgpa`, `arrears`.
-  2. Click **Preview CSV** to check for duplicate emails, duplicate register numbers, invalid values, unknown course codes, or staff email collisions.
+  1. Upload a `.csv` file with columns: `name`, `email`, `register_no`, `course_name`, `stream`, `batch_year`, `cgpa`, `arrears` (where `stream` is `aided` or `unaided`—do **not** use department codes).
+  2. Click **Preview CSV** to check for duplicate emails, duplicate register numbers, invalid values, unknown courses, or staff email collisions.
   3. Saving is **all or nothing**—fix any reported rows and preview again before confirming.
 
 ### Results (`/officer/results`)
@@ -105,16 +110,17 @@ The officer workspace is an efficient posting and results desk covering all cour
 Super Admins manage campus structure, staff access, and the activity record.
 
 ### Departments (`/admin`)
-- View courses grouped under **Aided** and **Unaided** with stream filters, student counts, and whether an active Coordinator is assigned.
-- Add or edit courses (code, course name, and **Aided** / **Unaided** stream). Keep codes unique—the two B.Sc. Computer Science courses use separate codes (`A-CS` and `U-CS`).
+- View courses grouped under **Aided** and **Unaided** with stream filters, student counts, and whether an active Staff Coordinator is assigned. Internal codes are hidden on every screen and generated automatically.
+- Add or edit entries using **Department name**, **Course**, and **Aided** / **Unaided**. Each department-and-course entry can have its own active Staff Coordinator.
 
 ### Staff accounts (`/admin/staff`)
-- Add **Placement Officers** (campus-wide) and **Coordinators** (one active coordinator per course). New accounts automatically receive a single-use expiring activation link.
-- Filter by role (**All**, **Officers**, **Coordinators**).
-- Edit a staff member's name or reassign a Coordinator's course.
+- Add **Placement Officers** (campus-wide) and **Staff Coordinators** (one active Staff Coordinator per course). New accounts automatically receive a single-use expiring activation link.
+- Filter by role (**All**, **Officers**, **Staff Coordinators**).
+- Edit a staff member's name or reassign a Staff Coordinator's course.
 - Click **Resend link** for active accounts still marked **Pending activation**.
-- Click **Deactivate** (and confirm) to block sign-in and immediately end all active sessions for that person. Click **Activate** to restore access.
+- Click **Deactivate** (and confirm) to block sign-in and immediately end all active sessions.
+- Once deactivated, click **Delete** (and confirm) to remove the account from the staff list and free their email address for reuse. Their past records and activity logs stay intact.
 
 ### Activity log (`/admin/activity`)
-- Review sensitive actions (department changes, staff changes, sign-ins, password resets, drive updates, CSV imports, result uploads) with actor email, details, and India-time timestamps.
-- Filter by exact action name (for example `staff.created` or `department.updated`).
+- Review sensitive actions (department changes, staff additions/deletions, email updates, profile change requests and decisions, sign-ins, password resets, drive updates, CSV imports, result uploads) with actor email, details, and India-time timestamps.
+- Filter by exact action name (for example `staff.deleted` or `profile_change.approved`).

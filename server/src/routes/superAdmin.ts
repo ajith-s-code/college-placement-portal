@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
@@ -19,36 +20,34 @@ export interface SuperAdminRouterDeps {
 
 const createDepartmentSchema = z
   .object({
-    code: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .min(2)
-      .max(20)
-      .regex(/^[A-Z0-9_-]+$/, 'Department code may contain only letters, numbers, _ and -.'),
-    name: z.string().trim().min(2).max(120),
+    departmentName: z.string().trim().min(2, 'Department name is required.').max(120).optional(),
+    name: z.string().trim().min(2, 'Course name is required.').max(120),
     stream: z.enum(['aided', 'unaided']).default('unaided'),
   })
   .strict();
 
 const updateDepartmentSchema = z
   .object({
-    code: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .min(2)
-      .max(20)
-      .regex(/^[A-Z0-9_-]+$/)
-      .optional(),
-    name: z.string().trim().min(2).max(120).optional(),
+    departmentName: z.string().trim().min(2, 'Department name is required.').max(120).optional(),
+    name: z.string().trim().min(2, 'Course name is required.').max(120).optional(),
     stream: z.enum(['aided', 'unaided']).optional(),
   })
   .strict()
   .refine(
-    (val) => val.code !== undefined || val.name !== undefined || val.stream !== undefined,
-    { message: 'Provide code, name, or stream to update.' },
+    (val) =>
+      val.departmentName !== undefined || val.name !== undefined || val.stream !== undefined,
+    { message: 'Provide department name, course name, or stream to update.' },
   );
+
+function generateDepartmentCodeBase(courseName: string, stream: 'aided' | 'unaided'): string {
+  const prefix = stream === 'aided' ? 'A' : 'U';
+  const slug = courseName
+    .replace(/\((Aided|Unaided)\)/gi, '')
+    .replace(/[^A-Za-z0-9]+/g, '')
+    .toUpperCase()
+    .slice(0, 12);
+  return `${prefix}-${slug || 'COURSE'}`;
+}
 
 const createStaffSchema = z
   .object({
@@ -83,7 +82,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     );
     const itemsRes = await deps.db.query<{
       id: number;
-      code: string;
+      department_name: string;
       name: string;
       stream: 'aided' | 'unaided';
       student_count: string;
@@ -91,15 +90,15 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     }>(
       `SELECT
          d.id,
-         d.code,
+         d.department_name,
          d.name,
          d.stream::text AS stream,
-         (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active) AS student_count,
+         (SELECT count(*)::text FROM users u WHERE u.department_id = d.id AND u.role = 'student' AND u.is_active AND u.deleted_at IS NULL) AS student_count,
          EXISTS (
-           SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role = 'coordinator' AND u.is_active
+           SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role = 'coordinator' AND u.is_active AND u.deleted_at IS NULL
          ) AS has_active_coordinator
        FROM departments d
-       ORDER BY d.stream ASC, d.code ASC
+       ORDER BY d.stream ASC, d.department_name ASC, d.name ASC
        LIMIT $1 OFFSET $2`,
       [pagination.limit, pagination.offset],
     );
@@ -108,7 +107,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       buildPaginated(
         itemsRes.rows.map((r) => ({
           id: r.id,
-          code: r.code,
+          departmentName: r.department_name,
           name: r.name,
           stream: r.stream,
           studentCount: Number(r.student_count),
@@ -122,29 +121,59 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
 
   router.post('/departments', async (req, res) => {
     const input = createDepartmentSchema.parse(req.body);
+    const departmentName = input.departmentName?.trim() || input.name.trim();
+    const baseCode = generateDepartmentCodeBase(input.name, input.stream);
+
     try {
       const created = await deps.db.withTransaction(async (client) => {
+        // Generate a unique internal code automatically (never asked from user).
+        const existingCodesRes = await client.query<{ code: string }>(
+          'SELECT code FROM departments WHERE code = $1 OR code LIKE $2',
+          [baseCode, `${baseCode}-%`],
+        );
+        const existingCodes = new Set(existingCodesRes.rows.map((r) => r.code.toUpperCase()));
+        let generatedCode = baseCode;
+        let suffix = 2;
+        while (existingCodes.has(generatedCode)) {
+          const suffixStr = `-${suffix}`;
+          generatedCode = `${baseCode.slice(0, 20 - suffixStr.length)}${suffixStr}`;
+          suffix += 1;
+        }
+
         const result = await client.query<{
           id: number;
-          code: string;
+          department_name: string;
           name: string;
           stream: 'aided' | 'unaided';
         }>(
-          'INSERT INTO departments (code, name, stream) VALUES ($1, $2, $3::department_stream) RETURNING id, code, name, stream::text AS stream',
-          [input.code, input.name, input.stream],
+          `INSERT INTO departments (code, department_name, name, stream)
+           VALUES ($1, $2, $3, $4::department_stream)
+           RETURNING id, department_name, name, stream::text AS stream`,
+          [generatedCode, departmentName, input.name, input.stream],
         );
-        const dept = result.rows[0]!;
+        const row = result.rows[0]!;
+        const dept = {
+          id: row.id,
+          departmentName: row.department_name,
+          name: row.name,
+          stream: row.stream,
+        };
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'department.created',
-          details: { departmentId: dept.id, code: dept.code, name: dept.name, stream: dept.stream },
+          details: {
+            departmentId: dept.id,
+            departmentName: dept.departmentName,
+            name: dept.name,
+            stream: dept.stream,
+          },
         });
         return dept;
       });
       res.status(201).json({ department: created });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
-        throw new AppError(409, 'A department with that code or name already exists.');
+        throw new AppError(409, 'A department with that course name already exists.');
       }
       throw err;
     }
@@ -158,42 +187,56 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       const updated = await deps.db.withTransaction(async (client) => {
         const existing = await client.query<{
           id: number;
-          code: string;
+          department_name: string;
           name: string;
           stream: 'aided' | 'unaided';
         }>(
-          'SELECT id, code, name, stream::text AS stream FROM departments WHERE id = $1',
+          'SELECT id, department_name, name, stream::text AS stream FROM departments WHERE id = $1',
           [id],
         );
         if (!existing.rows[0]) {
           throw new AppError(404, 'Department not found.');
         }
 
-        const nextCode = input.code ?? existing.rows[0].code;
+        const nextDepartmentName = input.departmentName ?? existing.rows[0].department_name;
         const nextName = input.name ?? existing.rows[0].name;
         const nextStream = input.stream ?? existing.rows[0].stream;
 
         const result = await client.query<{
           id: number;
-          code: string;
+          department_name: string;
           name: string;
           stream: 'aided' | 'unaided';
         }>(
-          'UPDATE departments SET code = $2, name = $3, stream = $4::department_stream WHERE id = $1 RETURNING id, code, name, stream::text AS stream',
-          [id, nextCode, nextName, nextStream],
+          `UPDATE departments
+           SET department_name = $2, name = $3, stream = $4::department_stream
+           WHERE id = $1
+           RETURNING id, department_name, name, stream::text AS stream`,
+          [id, nextDepartmentName, nextName, nextStream],
         );
+        const row = result.rows[0]!;
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'department.updated',
-          details: { departmentId: id, code: nextCode, name: nextName, stream: nextStream },
+          details: {
+            departmentId: id,
+            departmentName: nextDepartmentName,
+            name: nextName,
+            stream: nextStream,
+          },
         });
-        return result.rows[0]!;
+        return {
+          id: row.id,
+          departmentName: row.department_name,
+          name: row.name,
+          stream: row.stream,
+        };
       });
 
       res.status(200).json({ department: updated });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
-        throw new AppError(409, 'A department with that code or name already exists.');
+        throw new AppError(409, 'A department with that course name already exists.');
       }
       throw err;
     }
@@ -205,7 +248,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     const roleFilter = req.query.role === 'admin' || req.query.role === 'coordinator' ? req.query.role : null;
     const deptFilter = req.query.departmentId ? parsePositiveIntId(req.query.departmentId, 'department ID') : null;
 
-    const conditions = ["u.role IN ('admin', 'coordinator')"];
+    const conditions = ["u.role IN ('admin', 'coordinator')", 'u.deleted_at IS NULL'];
     const values: unknown[] = [];
 
     if (roleFilter) {
@@ -283,10 +326,10 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     const departmentId = input.role === 'coordinator' ? (input.departmentId ?? null) : null;
 
     if (input.role === 'coordinator' && departmentId === null) {
-      throw new AppError(400, 'A coordinator must be assigned to a department.');
+      throw new AppError(400, 'A Staff Coordinator must be assigned to a course.');
     }
     if (input.role === 'admin' && input.departmentId) {
-      throw new AppError(400, 'Placement officers cannot be assigned to a single department.');
+      throw new AppError(400, 'Placement officers cannot be assigned to a single course.');
     }
 
     const unusableHash = await hashPassword(generateOpaqueToken(32));
@@ -327,13 +370,14 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         });
 
         const activateUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/activate?token=${encodeURIComponent(token.rawToken)}`;
+        const roleLabel = user.role === 'coordinator' ? 'Staff Coordinator' : 'Placement Officer';
         await enqueueOutboxEmail(client, {
           to: user.email,
           subject: 'Activate your Placement Portal account',
           text: [
             `Hello ${user.name},`,
             '',
-            `An account has been created for you on the College Placement Portal (${user.role}).`,
+            `An account has been created for you on the College Placement Portal (${roleLabel}).`,
             'Use the single-use link below to set your password and activate your account:',
             activateUrl,
             '',
@@ -365,7 +409,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       if (getPgErrorCode(err) === '23505') {
         throw new AppError(
           409,
-          'Email is already in use, or this department already has an active coordinator.',
+          'Email is already in use, or this course already has an active Staff Coordinator.',
         );
       }
       throw err;
@@ -388,7 +432,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         }>(
           `SELECT id::text AS id, name, email, role::text AS role, department_id, is_active
            FROM users
-           WHERE id = $1 AND role IN ('admin', 'coordinator')`,
+           WHERE id = $1 AND role IN ('admin', 'coordinator') AND deleted_at IS NULL`,
           [targetId],
         );
         const existing = existingRes.rows[0];
@@ -397,7 +441,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         }
 
         if (input.departmentId !== undefined && existing.role !== 'coordinator') {
-          throw new AppError(400, 'Only coordinators can be assigned to a department.');
+          throw new AppError(400, 'Only Staff Coordinators can be assigned to a course.');
         }
         if (input.departmentId !== undefined) {
           const deptCheck = await client.query('SELECT 1 FROM departments WHERE id = $1', [
@@ -460,10 +504,62 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
-        throw new AppError(409, 'This department already has an active coordinator.');
+        throw new AppError(409, 'This course already has an active Staff Coordinator.');
       }
       throw err;
     }
+  });
+
+  // Soft-delete deactivated staff: removes from staff list and frees their email
+  // for reuse while keeping their user ID, past records, and audit log intact.
+  router.delete('/staff/:id', async (req, res) => {
+    const targetId = parseBigIntIdString(req.params.id, 'staff ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const existingRes = await client.query<{
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+        is_active: boolean;
+      }>(
+        `SELECT id::text AS id, name, email, role::text AS role, is_active
+         FROM users
+         WHERE id = $1 AND role IN ('admin', 'coordinator') AND deleted_at IS NULL
+         FOR UPDATE`,
+        [targetId],
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        throw new AppError(404, 'Staff account not found.');
+      }
+      if (existing.is_active) {
+        throw new AppError(400, 'Deactivate this staff account before deleting it.');
+      }
+
+      const tombstoneEmail = `deleted+${existing.id}+${randomBytes(8).toString('hex')}@deleted.invalid`;
+      await client.query(
+        `UPDATE users
+         SET email = $2, deleted_at = now(), is_active = FALSE
+         WHERE id = $1`,
+        [existing.id, tombstoneEmail],
+      );
+      await revokeAllUserSessions(client, existing.id);
+      await client.query('DELETE FROM auth_tokens WHERE user_id = $1', [existing.id]);
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'staff.deleted',
+        details: {
+          targetUserId: existing.id,
+          role: existing.role,
+          name: existing.name,
+          previousEmail: existing.email,
+        },
+      });
+    });
+
+    res.status(200).json({ message: 'Staff account deleted.' });
   });
 
   router.post('/staff/:id/resend-activation', async (req, res) => {
@@ -479,7 +575,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       }>(
         `SELECT id::text AS id, name, email, is_active, activated_at::text AS activated_at
          FROM users
-         WHERE id = $1 AND role IN ('admin', 'coordinator')`,
+         WHERE id = $1 AND role IN ('admin', 'coordinator') AND deleted_at IS NULL`,
         [targetId],
       );
       const user = userRes.rows[0];

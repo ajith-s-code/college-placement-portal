@@ -1,26 +1,47 @@
 import { Router } from 'express';
+import { z } from 'zod';
+import { writeAuditLog } from '../auth/audit.js';
 import type { DbPool } from '../db/types.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { enqueueNotification } from '../notifications/enqueue.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
-import { parseBigIntIdString } from '../utils/validation.js';
+import { getPgErrorCode, parseBigIntIdString } from '../utils/validation.js';
 
 export interface CoordinatorRouterDeps {
   db: DbPool;
 }
 
+const reviewChangeRequestSchema = z
+  .object({
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+const REVIEW_POST_RE = /^\/profile-change-requests\/\d+\/(approve|reject)$/;
+
 /**
- * Strictly read-only coordinator API scoped exclusively to req.auth.user.departmentId.
+ * Staff Coordinator API scoped exclusively to req.auth.user.departmentId.
+ * Strictly read-only EXCEPT approving/rejecting profile change requests
+ * for students currently in the Staff Coordinator's own course.
  * Never accepts departmentId from params, query, or request body.
  */
 export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
   const router = Router();
   router.use(requirePasswordChanged, requireRole('coordinator'));
 
-  // Explicitly refuse any write attempt under /api/coordinator/*
+  // Explicitly refuse any write attempt under /api/coordinator/* except profile change reviews.
   router.use((req, _res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-      next(new AppError(403, 'Coordinators have read-only access.', { code: 'read_only' }));
+      if (req.method === 'POST' && REVIEW_POST_RE.test(req.path)) {
+        next();
+        return;
+      }
+      next(
+        new AppError(403, 'Staff Coordinators have read-only access.', {
+          code: 'read_only',
+        }),
+      );
       return;
     }
     next();
@@ -32,7 +53,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       [driveId, departmentId],
     );
     if (!check.rows[0]) {
-      throw new AppError(403, 'This drive does not belong to your department.');
+      throw new AppError(403, 'This drive does not belong to your course.');
     }
   };
 
@@ -524,6 +545,290 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
         arrears: student.arrears,
       },
     });
+  });
+
+  // --- Profile change requests (own current course only) ---
+  router.get('/profile-change-requests', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim() : 'pending';
+    const statusFilter =
+      rawStatus === 'approved' || rawStatus === 'rejected' || rawStatus === 'all'
+        ? rawStatus
+        : 'pending';
+
+    const conditions = ['r.current_department_id = $1'];
+    const values: unknown[] = [deptId];
+    if (statusFilter !== 'all') {
+      values.push(statusFilter);
+      conditions.push(`r.status = $${values.length}::change_request_status`);
+    }
+
+    const rowsRes = await deps.db.query<{
+      id: string;
+      student_id: string;
+      student_name: string;
+      current_register_no: string;
+      current_batch_year: number;
+      current_cgpa: string;
+      current_course_name: string;
+      current_course_stream: 'aided' | 'unaided';
+      requested_register_no: string | null;
+      requested_course_name: string | null;
+      requested_course_stream: 'aided' | 'unaided' | null;
+      requested_batch_year: number | null;
+      requested_cgpa: string | null;
+      reason: string | null;
+      status: 'pending' | 'approved' | 'rejected';
+      review_note: string | null;
+      reviewed_at: string | null;
+      created_at: string;
+    }>(
+      `SELECT
+         r.id::text AS id,
+         u.id::text AS student_id,
+         u.name AS student_name,
+         sp.register_no AS current_register_no,
+         sp.batch_year AS current_batch_year,
+         sp.cgpa::text AS current_cgpa,
+         cd.name AS current_course_name,
+         cd.stream::text AS current_course_stream,
+         r.requested_register_no,
+         rd.name AS requested_course_name,
+         rd.stream::text AS requested_course_stream,
+         r.requested_batch_year,
+         r.requested_cgpa::text AS requested_cgpa,
+         r.reason,
+         r.status::text AS status,
+         r.review_note,
+         r.reviewed_at::text AS reviewed_at,
+         r.created_at::text AS created_at
+       FROM profile_change_requests r
+       JOIN users u ON u.id = r.student_id
+       JOIN student_profiles sp ON sp.user_id = u.id
+       JOIN departments cd ON cd.id = r.current_department_id
+       LEFT JOIN departments rd ON rd.id = r.requested_department_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY r.created_at DESC, r.id DESC
+       LIMIT 100`,
+      values,
+    );
+
+    res.status(200).json({
+      items: rowsRes.rows.map((r) => ({
+        id: r.id,
+        studentId: r.student_id,
+        studentName: r.student_name,
+        currentRegisterNo: r.current_register_no,
+        currentBatchYear: r.current_batch_year,
+        currentCgpa: Number(r.current_cgpa),
+        currentCourseName: r.current_course_name,
+        currentCourseStream: r.current_course_stream,
+        requestedRegisterNo: r.requested_register_no,
+        requestedCourseName: r.requested_course_name,
+        requestedCourseStream: r.requested_course_stream,
+        requestedBatchYear: r.requested_batch_year,
+        requestedCgpa: r.requested_cgpa !== null ? Number(r.requested_cgpa) : null,
+        reason: r.reason,
+        status: r.status,
+        reviewNote: r.review_note,
+        reviewedAt: r.reviewed_at,
+        createdAt: r.created_at,
+      })),
+    });
+  });
+
+  router.post('/profile-change-requests/:id/approve', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const requestId = parseBigIntIdString(req.params.id, 'request ID');
+    const input = reviewChangeRequestSchema.parse(req.body ?? {});
+
+    try {
+      await deps.db.withTransaction(async (client) => {
+        const reqRes = await client.query<{
+          id: string;
+          student_id: string;
+          current_department_id: number;
+          student_live_department_id: number;
+          requested_register_no: string | null;
+          requested_department_id: number | null;
+          requested_batch_year: number | null;
+          requested_cgpa: string | null;
+          status: string;
+        }>(
+          `SELECT
+             r.id::text AS id,
+             r.student_id::text AS student_id,
+             r.current_department_id,
+             u.department_id AS student_live_department_id,
+             r.requested_register_no,
+             r.requested_department_id,
+             r.requested_batch_year,
+             r.requested_cgpa::text AS requested_cgpa,
+             r.status::text AS status
+           FROM profile_change_requests r
+           JOIN users u ON u.id = r.student_id
+           WHERE r.id = $1
+           FOR UPDATE`,
+          [requestId],
+        );
+
+        const row = reqRes.rows[0];
+        if (!row) {
+          throw new AppError(404, 'Change request not found.');
+        }
+        if (row.current_department_id !== deptId || row.student_live_department_id !== deptId) {
+          throw new AppError(
+            403,
+            'Only the Staff Coordinator of the student\'s current course can approve this request.',
+          );
+        }
+        if (row.status !== 'pending') {
+          throw new AppError(409, 'This change request has already been reviewed.');
+        }
+
+        if (row.requested_register_no) {
+          const dup = await client.query(
+            'SELECT 1 FROM student_profiles WHERE upper(register_no) = upper($1) AND user_id <> $2',
+            [row.requested_register_no, row.student_id],
+          );
+          if (dup.rows[0]) {
+            throw new AppError(409, 'That register number is already in use.');
+          }
+        }
+
+        if (row.requested_department_id !== null) {
+          await client.query('UPDATE users SET department_id = $2 WHERE id = $1', [
+            row.student_id,
+            row.requested_department_id,
+          ]);
+        }
+
+        if (
+          row.requested_register_no !== null ||
+          row.requested_batch_year !== null ||
+          row.requested_cgpa !== null
+        ) {
+          await client.query(
+            `UPDATE student_profiles
+             SET
+               register_no = COALESCE($2, register_no),
+               batch_year = COALESCE($3, batch_year),
+               cgpa = COALESCE($4, cgpa)
+             WHERE user_id = $1`,
+            [
+              row.student_id,
+              row.requested_register_no,
+              row.requested_batch_year,
+              row.requested_cgpa,
+            ],
+          );
+        }
+
+        await client.query(
+          `UPDATE profile_change_requests
+           SET status = 'approved', reviewed_by = $2, reviewed_at = now(), review_note = $3
+           WHERE id = $1`,
+          [requestId, req.auth!.user.id, input.note?.trim() || null],
+        );
+
+        await enqueueNotification(client, {
+          userId: row.student_id,
+          driveId: null,
+          subject: 'Profile change request approved',
+          message: `Your Staff Coordinator approved your profile change request.${input.note?.trim() ? ` Note: ${input.note.trim()}` : ''}`,
+          eventKey: `profile_change_approved:${requestId}`,
+        });
+
+        await writeAuditLog(client, {
+          actorId: req.auth!.user.id,
+          action: 'profile_change.approved',
+          details: {
+            requestId,
+            studentId: row.student_id,
+            requestedRegisterNo: row.requested_register_no,
+            requestedDepartmentId: row.requested_department_id,
+            requestedBatchYear: row.requested_batch_year,
+            requestedCgpa: row.requested_cgpa !== null ? Number(row.requested_cgpa) : null,
+          },
+        });
+      });
+    } catch (err) {
+      if (getPgErrorCode(err) === '23505') {
+        throw new AppError(409, 'That register number is already in use.');
+      }
+      throw err;
+    }
+
+    res.status(200).json({ message: 'Change request approved.' });
+  });
+
+  router.post('/profile-change-requests/:id/reject', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const requestId = parseBigIntIdString(req.params.id, 'request ID');
+    const input = reviewChangeRequestSchema.parse(req.body ?? {});
+
+    await deps.db.withTransaction(async (client) => {
+      const reqRes = await client.query<{
+        id: string;
+        student_id: string;
+        current_department_id: number;
+        student_live_department_id: number;
+        status: string;
+      }>(
+        `SELECT
+           r.id::text AS id,
+           r.student_id::text AS student_id,
+           r.current_department_id,
+           u.department_id AS student_live_department_id,
+           r.status::text AS status
+         FROM profile_change_requests r
+         JOIN users u ON u.id = r.student_id
+         WHERE r.id = $1
+         FOR UPDATE`,
+        [requestId],
+      );
+
+      const row = reqRes.rows[0];
+      if (!row) {
+        throw new AppError(404, 'Change request not found.');
+      }
+      if (row.current_department_id !== deptId || row.student_live_department_id !== deptId) {
+        throw new AppError(
+          403,
+          'Only the Staff Coordinator of the student\'s current course can reject this request.',
+        );
+      }
+      if (row.status !== 'pending') {
+        throw new AppError(409, 'This change request has already been reviewed.');
+      }
+
+      await client.query(
+        `UPDATE profile_change_requests
+         SET status = 'rejected', reviewed_by = $2, reviewed_at = now(), review_note = $3
+         WHERE id = $1`,
+        [requestId, req.auth!.user.id, input.note?.trim() || null],
+      );
+
+      await enqueueNotification(client, {
+        userId: row.student_id,
+        driveId: null,
+        subject: 'Profile change request rejected',
+        message: `Your Staff Coordinator rejected your profile change request.${input.note?.trim() ? ` Reason: ${input.note.trim()}` : ''}`,
+        eventKey: `profile_change_rejected:${requestId}`,
+      });
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'profile_change.rejected',
+        details: {
+          requestId,
+          studentId: row.student_id,
+          note: input.note?.trim() || null,
+        },
+      });
+    });
+
+    res.status(200).json({ message: 'Change request rejected.' });
   });
 
   return router;

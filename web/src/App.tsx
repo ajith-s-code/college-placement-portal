@@ -7,6 +7,7 @@ import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
 import { AdminStaffPage } from './pages/AdminStaffPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
+import { ConfirmEmailChangePage } from './pages/ConfirmEmailChangePage';
 import { CoordinatorDashboardPage } from './pages/CoordinatorDashboardPage';
 import { CoordinatorDriveDetailPage } from './pages/CoordinatorDriveDetailPage';
 import { CoordinatorStudentsPage } from './pages/CoordinatorStudentsPage';
@@ -76,6 +77,7 @@ function AppRoutes() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/activate" element={<ActivateAccountPage />} />
+      <Route path="/confirm-email-change" element={<ConfirmEmailChangePage />} />
       <Route
         path="/change-password"
         element={

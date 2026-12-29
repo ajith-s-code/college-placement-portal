@@ -7,7 +7,8 @@ const REQUIRED_HEADERS = [
   'name',
   'email',
   'register_no',
-  'department_code',
+  'course_name',
+  'stream',
   'batch_year',
   'cgpa',
   'arrears',
@@ -18,7 +19,8 @@ export interface ParsedStudentRow {
   name: string;
   email: string;
   registerNo: string;
-  departmentCode: string;
+  courseName: string;
+  stream: 'aided' | 'unaided';
   departmentId: number;
   batchYear: number;
   cgpa: number;
@@ -54,7 +56,14 @@ const rowSchema = z.object({
     .min(3, 'Register number is too short.')
     .max(40, 'Register number is too long.')
     .regex(/^[A-Z0-9_-]+$/, 'Register number may contain only letters, numbers, _ and -.'),
-  department_code: z.string().trim().toUpperCase().min(1, 'Department code is required.').max(20),
+  course_name: z.string().trim().min(2, 'Course name is required.').max(120),
+  stream: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((v): v is 'aided' | 'unaided' => v === 'aided' || v === 'unaided', {
+      message: 'Stream must be "aided" or "unaided".',
+    }),
   batch_year: z.coerce
     .number()
     .int('Batch year must be a whole number.')
@@ -73,6 +82,14 @@ const rowSchema = z.object({
 
 function hasMaxTwoDecimals(value: number): boolean {
   return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+}
+
+function normalizeCourseKey(name: string): string {
+  return name
+    .replace(/\s*\((Aided|Unaided)\)\s*$/i, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 export async function validateStudentCsv(
@@ -118,13 +135,20 @@ export async function validateStudentCsv(
   }
 
   // Load lookup tables once.
-  const deptRes = await client.query<{ id: number; code: string }>(
-    'SELECT id, upper(code) AS code FROM departments',
-  );
-  const deptByCode = new Map(deptRes.rows.map((d) => [d.code, d.id]));
+  const deptRes = await client.query<{
+    id: number;
+    name: string;
+    stream: 'aided' | 'unaided';
+  }>('SELECT id, name, stream::text AS stream FROM departments');
+
+  const deptByCourseAndStream = new Map<string, { id: number; name: string; stream: 'aided' | 'unaided' }>();
+  for (const d of deptRes.rows) {
+    deptByCourseAndStream.set(`${normalizeCourseKey(d.name)}|${d.stream}`, d);
+    deptByCourseAndStream.set(`${d.name.trim().toLowerCase()}|${d.stream}`, d);
+  }
 
   const existingUsersRes = await client.query<{ email: string; role: string }>(
-    'SELECT lower(email) AS email, role::text AS role FROM users',
+    'SELECT lower(email) AS email, role::text AS role FROM users WHERE deleted_at IS NULL',
   );
   const existingRoleByEmail = new Map(existingUsersRes.rows.map((u) => [u.email, u.role]));
 
@@ -170,7 +194,7 @@ export async function validateStudentCsv(
           errors.push({
             rowNumber,
             field: 'email',
-            message: `Email "${rawEmail}" belongs to an existing staff account (${existingRole}) and cannot be modified by student import.`,
+            message: `Email "${rawEmail}" belongs to an existing staff account and cannot be modified by student import.`,
           });
         }
       }
@@ -188,13 +212,16 @@ export async function validateStudentCsv(
         }
       }
 
-      const rawDept = String(raw.department_code ?? '').trim().toUpperCase();
-      if (rawDept && !deptByCode.has(rawDept)) {
-        errors.push({
-          rowNumber,
-          field: 'department_code',
-          message: `Unknown department code "${rawDept}".`,
-        });
+      const rawCourse = String(raw.course_name ?? '').trim();
+      const rawStream = String(raw.stream ?? '').trim().toLowerCase();
+      if (rawCourse && (rawStream === 'aided' || rawStream === 'unaided')) {
+        if (!deptByCourseAndStream.has(`${normalizeCourseKey(rawCourse)}|${rawStream}`)) {
+          errors.push({
+            rowNumber,
+            field: 'course_name',
+            message: `Unknown course "${rawCourse}" (${rawStream === 'aided' ? 'Aided' : 'Unaided'}).`,
+          });
+        }
       }
       continue;
     }
@@ -210,12 +237,12 @@ export async function validateStudentCsv(
       });
     }
 
-    const deptId = deptByCode.get(row.department_code);
-    if (deptId === undefined) {
+    const matchedDept = deptByCourseAndStream.get(`${normalizeCourseKey(row.course_name)}|${row.stream}`);
+    if (!matchedDept) {
       errors.push({
         rowNumber,
-        field: 'department_code',
-        message: `Unknown department code "${row.department_code}".`,
+        field: 'course_name',
+        message: `Unknown course "${row.course_name}" (${row.stream === 'aided' ? 'Aided' : 'Unaided'}).`,
       });
     }
 
@@ -245,7 +272,7 @@ export async function validateStudentCsv(
         errors.push({
           rowNumber,
           field: 'email',
-          message: `Email "${row.email}" belongs to an existing staff account (${existingRole}) and cannot be modified by student import.`,
+          message: `Email "${row.email}" belongs to an existing staff account and cannot be modified by student import.`,
         });
       } else {
         errors.push({
@@ -264,14 +291,15 @@ export async function validateStudentCsv(
       });
     }
 
-    if (errors.length === rowErrorsStart && deptId !== undefined) {
+    if (errors.length === rowErrorsStart && matchedDept !== undefined) {
       rowsToInsert.push({
         rowNumber,
         name: row.name,
         email: row.email,
         registerNo: row.register_no,
-        departmentCode: row.department_code,
-        departmentId: deptId,
+        courseName: matchedDept.name.replace(/\s*\((Aided|Unaided)\)\s*$/i, '').trim(),
+        stream: matchedDept.stream,
+        departmentId: matchedDept.id,
         batchYear: row.batch_year,
         cgpa: Number(row.cgpa.toFixed(2)),
         arrears: row.arrears,

@@ -2,9 +2,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
+import { generateOpaqueToken, sha256Hex } from '../auth/crypto.js';
 import type { DbPool } from '../db/types.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { enqueueOutboxEmail } from '../notifications/outbox.js';
 import type { FileStorage } from '../storage/types.js';
 import { validateUploadedFile } from '../storage/validate.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
@@ -14,12 +16,52 @@ export interface StudentRouterDeps {
   db: DbPool;
   storage: FileStorage;
   maxResumeBytes: number;
+  appBaseUrl: string;
+  authTokenExpiryHours: number;
 }
 
-// Strict schema: rejects any attempt to modify department, batch, CGPA, arrears, register_no, or role.
+// Strict schema: rejects any attempt to modify department, batch, CGPA, arrears, register_no, email, or role directly.
 const updateProfileSchema = z
   .object({
     name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(120),
+  })
+  .strict();
+
+const createChangeRequestSchema = z
+  .object({
+    requestedRegisterNo: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .min(3, 'Register number is too short.')
+      .max(40, 'Register number is too long.')
+      .regex(/^[A-Z0-9_-]+$/, 'Register number may contain only letters, numbers, _ and -.')
+      .optional(),
+    requestedDepartmentId: z.number().int().positive().optional(),
+    requestedBatchYear: z.number().int().min(2000).max(2100).optional(),
+    requestedCgpa: z
+      .number()
+      .min(0, 'CGPA must be between 0 and 10.')
+      .max(10, 'CGPA must be between 0 and 10.')
+      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
+        message: 'CGPA can have at most 2 decimal places.',
+      })
+      .optional(),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      v.requestedRegisterNo !== undefined ||
+      v.requestedDepartmentId !== undefined ||
+      v.requestedBatchYear !== undefined ||
+      v.requestedCgpa !== undefined,
+    { message: 'Enter at least one change to request.' },
+  );
+
+const emailChangeRequestSchema = z
+  .object({
+    newEmail: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
   })
   .strict();
 
@@ -110,6 +152,285 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
     });
 
     res.status(200).json({ profile: { id: updated.id, name: updated.name } });
+  });
+
+  // Course list (without internal codes) so students can request a course change.
+  router.get('/departments', async (_req, res) => {
+    const result = await deps.db.query<{
+      id: number;
+      name: string;
+      stream: 'aided' | 'unaided';
+    }>('SELECT id, name, stream::text AS stream FROM departments ORDER BY stream ASC, name ASC');
+    res.status(200).json({ items: result.rows });
+  });
+
+  router.get('/profile/change-requests', async (req, res) => {
+    const userId = req.auth!.user.id;
+    const [reqsRes, emailRes] = await Promise.all([
+      deps.db.query<{
+        id: string;
+        status: 'pending' | 'approved' | 'rejected';
+        current_department_name: string;
+        current_department_stream: 'aided' | 'unaided';
+        requested_register_no: string | null;
+        requested_department_id: number | null;
+        requested_department_name: string | null;
+        requested_department_stream: 'aided' | 'unaided' | null;
+        requested_batch_year: number | null;
+        requested_cgpa: string | null;
+        reason: string | null;
+        review_note: string | null;
+        reviewed_at: string | null;
+        created_at: string;
+      }>(
+        `SELECT
+           r.id::text AS id,
+           r.status::text AS status,
+           cd.name AS current_department_name,
+           cd.stream::text AS current_department_stream,
+           r.requested_register_no,
+           r.requested_department_id,
+           rd.name AS requested_department_name,
+           rd.stream::text AS requested_department_stream,
+           r.requested_batch_year,
+           r.requested_cgpa::text AS requested_cgpa,
+           r.reason,
+           r.review_note,
+           r.reviewed_at::text AS reviewed_at,
+           r.created_at::text AS created_at
+         FROM profile_change_requests r
+         JOIN departments cd ON cd.id = r.current_department_id
+         LEFT JOIN departments rd ON rd.id = r.requested_department_id
+         WHERE r.student_id = $1
+         ORDER BY r.created_at DESC, r.id DESC
+         LIMIT 20`,
+        [userId],
+      ),
+      deps.db.query<{ new_email: string; expires_at: string }>(
+        `SELECT new_email, expires_at::text AS expires_at
+         FROM email_change_requests
+         WHERE user_id = $1 AND confirmed_at IS NULL AND expires_at > now()
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [userId],
+      ),
+    ]);
+
+    res.status(200).json({
+      items: reqsRes.rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        currentCourseName: r.current_department_name,
+        currentCourseStream: r.current_department_stream,
+        requestedRegisterNo: r.requested_register_no,
+        requestedDepartmentId: r.requested_department_id,
+        requestedCourseName: r.requested_department_name,
+        requestedCourseStream: r.requested_department_stream,
+        requestedBatchYear: r.requested_batch_year,
+        requestedCgpa: r.requested_cgpa !== null ? Number(r.requested_cgpa) : null,
+        reason: r.reason,
+        reviewNote: r.review_note,
+        reviewedAt: r.reviewed_at,
+        createdAt: r.created_at,
+      })),
+      pendingEmailChange: emailRes.rows[0]
+        ? {
+            newEmail: emailRes.rows[0].new_email,
+            expiresAt: emailRes.rows[0].expires_at,
+          }
+        : null,
+    });
+  });
+
+  router.post('/profile/change-requests', async (req, res) => {
+    const userId = req.auth!.user.id;
+    const input = createChangeRequestSchema.parse(req.body);
+
+    try {
+      const created = await deps.db.withTransaction(async (client) => {
+        const currentRes = await client.query<{
+          department_id: number;
+          register_no: string;
+          batch_year: number;
+          cgpa: string;
+        }>(
+          `SELECT u.department_id, sp.register_no, sp.batch_year, sp.cgpa::text AS cgpa
+           FROM users u
+           JOIN student_profiles sp ON sp.user_id = u.id
+           WHERE u.id = $1`,
+          [userId],
+        );
+        const current = currentRes.rows[0];
+        if (!current) {
+          throw new AppError(404, 'Student profile not found.');
+        }
+
+        const requestedRegisterNo =
+          input.requestedRegisterNo && input.requestedRegisterNo !== current.register_no.toUpperCase()
+            ? input.requestedRegisterNo
+            : null;
+        const requestedDepartmentId =
+          input.requestedDepartmentId && input.requestedDepartmentId !== current.department_id
+            ? input.requestedDepartmentId
+            : null;
+        const requestedBatchYear =
+          input.requestedBatchYear !== undefined && input.requestedBatchYear !== current.batch_year
+            ? input.requestedBatchYear
+            : null;
+        const requestedCgpa =
+          input.requestedCgpa !== undefined &&
+          Math.abs(input.requestedCgpa - Number(current.cgpa)) > 1e-6
+            ? Number(input.requestedCgpa.toFixed(2))
+            : null;
+
+        if (
+          requestedRegisterNo === null &&
+          requestedDepartmentId === null &&
+          requestedBatchYear === null &&
+          requestedCgpa === null
+        ) {
+          throw new AppError(400, 'Please enter a value different from your current record.');
+        }
+
+        if (requestedRegisterNo) {
+          const dupReg = await client.query(
+            'SELECT 1 FROM student_profiles WHERE upper(register_no) = $1 AND user_id <> $2',
+            [requestedRegisterNo, userId],
+          );
+          if (dupReg.rows[0]) {
+            throw new AppError(409, 'That register number is already in use.');
+          }
+        }
+
+        if (requestedDepartmentId !== null) {
+          const deptCheck = await client.query('SELECT 1 FROM departments WHERE id = $1', [
+            requestedDepartmentId,
+          ]);
+          if (!deptCheck.rows[0]) {
+            throw new AppError(404, 'Selected course not found.');
+          }
+        }
+
+        const insertRes = await client.query<{ id: string; status: string; created_at: string }>(
+          `INSERT INTO profile_change_requests (
+             student_id, current_department_id,
+             requested_register_no, requested_department_id,
+             requested_batch_year, requested_cgpa, reason
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id::text AS id, status::text AS status, created_at::text AS created_at`,
+          [
+            userId,
+            current.department_id,
+            requestedRegisterNo,
+            requestedDepartmentId,
+            requestedBatchYear,
+            requestedCgpa,
+            input.reason?.trim() || null,
+          ],
+        );
+
+        await writeAuditLog(client, {
+          actorId: userId,
+          action: 'student.profile_change_requested',
+          details: {
+            requestId: insertRes.rows[0]!.id,
+            requestedRegisterNo,
+            requestedDepartmentId,
+            requestedBatchYear,
+            requestedCgpa,
+          },
+        });
+
+        return insertRes.rows[0]!;
+      });
+
+      res.status(201).json({
+        request: {
+          id: created.id,
+          status: created.status,
+          createdAt: created.created_at,
+        },
+        message: 'Change request sent to your Staff Coordinator. Your current details apply until approved.',
+      });
+    } catch (err) {
+      if (getPgErrorCode(err) === '23505') {
+        throw new AppError(
+          409,
+          'You already have a pending change request. Wait for your Staff Coordinator to review it.',
+        );
+      }
+      throw err;
+    }
+  });
+
+  router.post('/profile/email-change-request', async (req, res) => {
+    const userId = req.auth!.user.id;
+    const input = emailChangeRequestSchema.parse(req.body);
+
+    await deps.db.withTransaction(async (client) => {
+      const userRes = await client.query<{ name: string; email: string }>(
+        'SELECT name, email FROM users WHERE id = $1',
+        [userId],
+      );
+      const user = userRes.rows[0];
+      if (!user) {
+        throw new AppError(404, 'User not found.');
+      }
+      if (user.email.toLowerCase() === input.newEmail) {
+        throw new AppError(400, 'Enter an email address different from your current email.');
+      }
+
+      const taken = await client.query(
+        'SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2',
+        [input.newEmail, userId],
+      );
+      if (taken.rows[0]) {
+        throw new AppError(409, 'That email address is already in use.');
+      }
+
+      // Invalidate any earlier unconfirmed request for this user.
+      await client.query(
+        'DELETE FROM email_change_requests WHERE user_id = $1 AND confirmed_at IS NULL',
+        [userId],
+      );
+
+      const rawToken = generateOpaqueToken(32);
+      const tokenHash = sha256Hex(rawToken);
+      const expiresAt = new Date(Date.now() + deps.authTokenExpiryHours * 3600 * 1000);
+
+      await client.query(
+        `INSERT INTO email_change_requests (user_id, new_email, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+        [userId, input.newEmail, tokenHash, expiresAt.toISOString()],
+      );
+
+      const confirmUrl = `${deps.appBaseUrl.replace(/\/$/, '')}/confirm-email-change?token=${encodeURIComponent(rawToken)}`;
+      await enqueueOutboxEmail(client, {
+        to: input.newEmail,
+        subject: 'Confirm your new Placement Portal email address',
+        text: [
+          `Hello ${user.name},`,
+          '',
+          `You requested to change your College Placement Portal email to ${input.newEmail}.`,
+          'Click the single-use link below to confirm this change:',
+          confirmUrl,
+          '',
+          `This link expires in ${deps.authTokenExpiryHours} hours. Your old email stays active until you confirm.`,
+        ].join('\n'),
+      });
+
+      await writeAuditLog(client, {
+        actorId: userId,
+        action: 'student.email_change_requested',
+        details: { newEmail: input.newEmail },
+      });
+    });
+
+    res.status(200).json({
+      message:
+        'A confirmation link has been sent to the new email address. Your current email stays active until you confirm it.',
+    });
   });
 
   router.post('/profile/resume', resumeUpload.single('file'), async (req, res) => {

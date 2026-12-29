@@ -112,6 +112,7 @@ export async function lookupActiveSession(
        AND s.revoked_at IS NULL
        AND s.expires_at > now()
        AND u.is_active = TRUE
+       AND u.deleted_at IS NULL
        AND u.activated_at IS NOT NULL`,
     [sessionIdHash],
   );

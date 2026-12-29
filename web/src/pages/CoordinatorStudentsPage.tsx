@@ -1,7 +1,12 @@
 import { Search } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '../components/AppShell';
-import { EmptyState, ErrorBanner, LoadingBoard } from '../components/FeedbackStates';
+import {
+  EmptyState,
+  ErrorBanner,
+  LoadingBoard,
+  SuccessBanner,
+} from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseStandalone } from '../lib/courses';
 import { formatDateTime } from '../lib/time';
@@ -11,7 +16,6 @@ type StudentFilter = 'all' | 'never_signed_in' | 'not_registered';
 interface CoordinatorOverview {
   department: {
     id: number;
-    code: string;
     name: string;
     stream?: 'aided' | 'unaided';
   };
@@ -39,6 +43,25 @@ interface PaginatedStudents {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
+interface ProfileChangeRequestRow {
+  id: string;
+  studentId: string;
+  studentName: string;
+  currentRegisterNo: string;
+  currentBatchYear: number;
+  currentCgpa: number;
+  currentCourseName: string;
+  currentCourseStream: 'aided' | 'unaided';
+  requestedRegisterNo: string | null;
+  requestedCourseName: string | null;
+  requestedCourseStream: 'aided' | 'unaided' | null;
+  requestedBatchYear: number | null;
+  requestedCgpa: number | null;
+  reason: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
 function renderAccountStatus(student: CoordinatorStudentRow) {
   if (!student.activatedAt) {
     return (
@@ -64,6 +87,14 @@ function renderAccountStatus(student: CoordinatorStudentRow) {
 export function CoordinatorStudentsPage() {
   const [courseLabel, setCourseLabel] = useState<string>('Your course');
   const [data, setData] = useState<PaginatedStudents | null>(null);
+  const [pendingRequests, setPendingRequests] = useState<ProfileChangeRequestRow[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
+  const [requestFeedback, setRequestFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   const [filter, setFilter] = useState<StudentFilter>('all');
   const [searchInput, setSearchInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
@@ -77,6 +108,17 @@ export function CoordinatorStudentsPage() {
       .catch(() => {
         // Main list request handles error display.
       });
+  }, []);
+
+  const loadPendingRequests = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ items: ProfileChangeRequestRow[] }>(
+        '/api/coordinator/profile-change-requests?status=pending',
+      );
+      setPendingRequests(res.items);
+    } catch {
+      // Keep main students list usable.
+    }
   }, []);
 
   const loadStudents = useCallback(async () => {
@@ -106,6 +148,34 @@ export function CoordinatorStudentsPage() {
     void loadStudents();
   }, [loadStudents]);
 
+  useEffect(() => {
+    void loadPendingRequests();
+  }, [loadPendingRequests]);
+
+  const handleReview = async (id: string, decision: 'approve' | 'reject') => {
+    setRequestFeedback(null);
+    setBusyRequestId(id);
+    try {
+      const note = reviewNotes[id]?.trim();
+      await apiRequest(`/api/coordinator/profile-change-requests/${id}/${decision}`, {
+        method: 'POST',
+        body: JSON.stringify(note ? { note } : {}),
+      });
+      await Promise.all([loadPendingRequests(), loadStudents()]);
+      setRequestFeedback({
+        kind: 'success',
+        message: decision === 'approve' ? 'Change request approved.' : 'Change request rejected.',
+      });
+    } catch (err) {
+      setRequestFeedback({
+        kind: 'error',
+        message: err instanceof ApiError ? err.message : 'Could not review request.',
+      });
+    } finally {
+      setBusyRequestId(null);
+    }
+  };
+
   const handleSearch = (event: FormEvent) => {
     event.preventDefault();
     setPage(1);
@@ -126,6 +196,118 @@ export function CoordinatorStudentsPage() {
             Read-only view
           </span>
         </div>
+
+        {requestFeedback &&
+          (requestFeedback.kind === 'success' ? (
+            <SuccessBanner
+              message={requestFeedback.message}
+              onDismiss={() => setRequestFeedback(null)}
+            />
+          ) : (
+            <ErrorBanner message={requestFeedback.message} />
+          ))}
+
+        {/* Pending student profile change requests (own current course only) */}
+        {pendingRequests.length > 0 && (
+          <section aria-labelledby="change-requests-heading" className="border border-ink bg-paper">
+            <div className="flex items-center justify-between border-b border-ink bg-board px-4 py-2.5">
+              <h2 id="change-requests-heading" className="font-board text-lg font-bold text-paper">
+                Pending profile change requests ({pendingRequests.length})
+              </h2>
+            </div>
+            <ul className="divide-y divide-rule">
+              {pendingRequests.map((reqItem) => (
+                <li key={reqItem.id} className="space-y-3 px-4 py-4">
+                  <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+                    <p className="text-base font-bold text-ink">
+                      {reqItem.studentName}{' '}
+                      <span className="text-sm font-normal text-slate-muted">
+                        ({reqItem.currentRegisterNo})
+                      </span>
+                    </p>
+                    <span className="text-xs text-slate-muted">
+                      {formatDateTime(reqItem.createdAt)}
+                    </span>
+                  </div>
+
+                  <ul className="space-y-1 text-sm text-ink">
+                    {reqItem.requestedRegisterNo && (
+                      <li>
+                        Register number: <strong>{reqItem.currentRegisterNo}</strong> →{' '}
+                        <strong>{reqItem.requestedRegisterNo}</strong>
+                      </li>
+                    )}
+                    {reqItem.requestedCourseName && (
+                      <li>
+                        Course:{' '}
+                        <strong>
+                          {formatCourseStandalone({
+                            name: reqItem.currentCourseName,
+                            stream: reqItem.currentCourseStream,
+                          })}
+                        </strong>{' '}
+                        →{' '}
+                        <strong>
+                          {formatCourseStandalone({
+                            name: reqItem.requestedCourseName,
+                            stream: reqItem.requestedCourseStream ?? undefined,
+                          })}
+                        </strong>
+                      </li>
+                    )}
+                    {reqItem.requestedBatchYear !== null && (
+                      <li>
+                        Batch year: <strong>{reqItem.currentBatchYear}</strong> →{' '}
+                        <strong>{reqItem.requestedBatchYear}</strong>
+                      </li>
+                    )}
+                    {reqItem.requestedCgpa !== null && (
+                      <li>
+                        CGPA: <strong>{reqItem.currentCgpa.toFixed(2)}</strong> →{' '}
+                        <strong>{reqItem.requestedCgpa.toFixed(2)}</strong>
+                      </li>
+                    )}
+                  </ul>
+
+                  {reqItem.reason && (
+                    <p className="text-xs text-slate-muted">Student note: {reqItem.reason}</p>
+                  )}
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      aria-label={`Review note for ${reqItem.studentName}`}
+                      value={reviewNotes[reqItem.id] ?? ''}
+                      onChange={(e) =>
+                        setReviewNotes((prev) => ({ ...prev, [reqItem.id]: e.target.value }))
+                      }
+                      placeholder="Optional note or reason"
+                      className="min-h-[38px] flex-1 rounded-[2px] border border-ink/40 bg-paper px-3 text-sm text-ink"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busyRequestId === reqItem.id}
+                        onClick={() => void handleReview(reqItem.id, 'approve')}
+                        className="min-h-[38px] rounded-[2px] bg-green px-3.5 py-1 text-sm font-semibold text-paper hover:opacity-90 disabled:opacity-60"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyRequestId === reqItem.id}
+                        onClick={() => void handleReview(reqItem.id, 'reject')}
+                        className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3.5 py-1 text-sm font-semibold text-red hover:bg-surface-alt disabled:opacity-60"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <div className="space-y-3">
           <form
@@ -169,11 +351,7 @@ export function CoordinatorStudentsPage() {
             </div>
           </form>
 
-          <div
-            role="group"
-            aria-label="Filter students"
-            className="flex flex-wrap gap-2"
-          >
+          <div role="group" aria-label="Filter students" className="flex flex-wrap gap-2">
             {(
               [
                 { id: 'all', label: 'All' },

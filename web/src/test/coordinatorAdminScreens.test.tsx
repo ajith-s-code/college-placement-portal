@@ -233,6 +233,33 @@ describe('Coordinator screens (Phase 6 part 3)', () => {
           selections: 1,
         });
       }
+      if (url.includes('/api/coordinator/profile-change-requests?')) {
+        return jsonRes({
+          items: [
+            {
+              id: '77',
+              studentId: '21',
+              studentName: 'Arjun Nair',
+              currentRegisterNo: '2026UCS101',
+              currentBatchYear: 2026,
+              currentCgpa: 8.5,
+              currentCourseName: 'B.Sc. Computer Science',
+              currentCourseStream: 'unaided',
+              requestedRegisterNo: null,
+              requestedCourseName: null,
+              requestedCourseStream: null,
+              requestedBatchYear: null,
+              requestedCgpa: 9.1,
+              reason: 'Revaluation',
+              status: 'pending',
+              createdAt: '2027-02-05T11:30:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/api/coordinator/profile-change-requests/77/approve')) {
+        return jsonRes({ message: 'Change request approved.' });
+      }
       if (url.startsWith('/api/coordinator/students?')) {
         return jsonRes({
           items: [
@@ -289,7 +316,7 @@ describe('Coordinator screens (Phase 6 part 3)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Arjun Nair')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Arjun Nair' })).toBeInTheDocument();
     expect(screen.getByText('B.Sc. Computer Science (Unaided)')).toBeInTheDocument();
     expect(screen.getByText('Read-only view')).toBeInTheDocument();
     expect(screen.getByText('Last signed in: 5 Feb 2027, 5:00 pm')).toBeInTheDocument();
@@ -305,38 +332,44 @@ describe('Coordinator screens (Phase 6 part 3)', () => {
     expect(screen.getByText('0 drives registered')).toBeInTheDocument();
 
     // Navigation includes both Drives and Students
-    const mobileNav = screen.getByRole('navigation', { name: 'Coordinator navigation' });
+    const mobileNav = screen.getByRole('navigation', { name: 'Staff Coordinator navigation' });
     expect(within(mobileNav).getByText('Drives')).toBeInTheDocument();
     expect(within(mobileNav).getByText('Students')).toBeInTheDocument();
 
     // Filters & search send expected query parameters
     fireEvent.click(screen.getByRole('button', { name: 'Never signed in' }));
-    await screen.findByText('Arjun Nair');
+    await screen.findByRole('heading', { name: 'Arjun Nair' });
     expect(requestedUrls.some((u) => u.includes('filter=never_signed_in'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Not registered for any drive' }));
-    await screen.findByText('Arjun Nair');
+    await screen.findByRole('heading', { name: 'Arjun Nair' });
     expect(requestedUrls.some((u) => u.includes('filter=not_registered'))).toBe(true);
 
     fireEvent.change(screen.getByLabelText('Search students'), {
       target: { value: '2026UCS101' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    await screen.findByText('Arjun Nair');
+    await screen.findByRole('heading', { name: 'Arjun Nair' });
     expect(requestedUrls.some((u) => u.includes('q=2026UCS101'))).toBe(true);
 
     // Strictly read-only
     expect(
       screen.queryByRole('button', { name: /add|create|edit|delete|upload|publish|download/i }),
     ).not.toBeInTheDocument();
+    // Pending profile change request appears with Approve / Reject
+    expect(await screen.findByText('Pending profile change requests (1)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText('Change request approved.')).toBeInTheDocument();
   });
 });
 
 describe('Super Admin screens (Phase 6 part 3)', () => {
-  it('AdminDepartmentsPage groups Aided/Unaided courses, filters, and adds a department', async () => {
+  it('AdminDepartmentsPage hides codes, groups Aided/Unaided courses, and adds with department name + course + stream', async () => {
     const items = [
-      { id: 1, code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' as const, studentCount: 3, hasActiveCoordinator: true },
-      { id: 2, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' as const, studentCount: 4, hasActiveCoordinator: false },
+      { id: 1, departmentName: 'Computer Science', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' as const, studentCount: 3, hasActiveCoordinator: true },
+      { id: 2, departmentName: 'Computer Science', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' as const, studentCount: 4, hasActiveCoordinator: false },
     ];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -354,7 +387,7 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
         const body = JSON.parse(String(init.body));
         const created = {
           id: 3,
-          code: body.code,
+          departmentName: body.departmentName,
           name: body.name,
           stream: body.stream,
           studentCount: 0,
@@ -376,8 +409,11 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
 
     expect(await screen.findByRole('heading', { name: 'Aided (1)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Unaided (1)' })).toBeInTheDocument();
-    expect(screen.getByText('Coordinator assigned')).toBeInTheDocument();
-    expect(screen.getByText('No active coordinator')).toBeInTheDocument();
+    expect(screen.getByText('Staff Coordinator assigned')).toBeInTheDocument();
+    expect(screen.getByText('No active Staff Coordinator')).toBeInTheDocument();
+    // No code field or code text displayed anywhere
+    expect(screen.queryByLabelText(/code/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/A-CS|U-CS/)).not.toBeInTheDocument();
 
     // Bottom mobile nav has sentence-case items
     const mobileNav = screen.getByRole('navigation', { name: 'Admin navigation' });
@@ -385,9 +421,9 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     expect(within(mobileNav).getByText('Staff')).toBeInTheDocument();
     expect(within(mobileNav).getByText('Activity log')).toBeInTheDocument();
 
-    // Add a new Aided department
-    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'A-ECO' } });
-    fireEvent.change(screen.getByLabelText('Course name'), { target: { value: 'BA Economics' } });
+    // Add a new Aided department using department name + course + stream
+    fireEvent.change(screen.getByLabelText('Department name'), { target: { value: 'Economics' } });
+    fireEvent.change(screen.getByLabelText('Course'), { target: { value: 'BA Economics' } });
     fireEvent.change(screen.getByLabelText('Stream'), { target: { value: 'aided' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add department' }));
 
@@ -395,17 +431,17 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     expect(screen.getByText('BA Economics')).toBeInTheDocument();
   });
 
-  it('AdminStaffPage shows standalone CS labels, resends activation, and confirms deactivate', async () => {
+  it('AdminStaffPage labels Staff Coordinator, resends activation, deactivates, and confirms delete', async () => {
     let resendCalls = 0;
     let deactivateCalls = 0;
-    const staff = [
+    let deleteCalls = 0;
+    let staff = [
       {
         id: '10',
         name: 'Kavitha Menon',
         email: 'coord.ucs@campus-fake.edu',
         role: 'coordinator' as const,
         departmentId: 2,
-        departmentCode: 'U-CS',
         departmentName: 'B.Sc. Computer Science',
         departmentStream: 'unaided' as const,
         isActive: true,
@@ -422,8 +458,8 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
       if (url.startsWith('/api/super-admin/departments')) {
         return jsonRes({
           items: [
-            { id: 1, code: 'A-CS', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
-            { id: 2, code: 'U-CS', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
+            { id: 1, departmentName: 'Computer Science', name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+            { id: 2, departmentName: 'Computer Science', name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
           ],
           pagination: { page: 1, limit: 100, total: 2, totalPages: 1 },
         });
@@ -436,12 +472,17 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
       }
       if (url.endsWith('/resend-activation') && init?.method === 'POST') {
         resendCalls += 1;
-        return jsonRes({ message: 'Activation link sent.' });
+        return jsonRes({ message: 'Activation link queued.' });
       }
       if (url.endsWith('/api/super-admin/staff/10') && init?.method === 'PATCH') {
         deactivateCalls += 1;
         staff[0] = { ...staff[0]!, isActive: false };
         return jsonRes({ staff: staff[0] });
+      }
+      if (url.endsWith('/api/super-admin/staff/10') && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        staff = [];
+        return jsonRes({ message: 'Staff account deleted.' });
       }
       return jsonRes({}, 404);
     });
@@ -455,12 +496,13 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     );
 
     expect(await screen.findByText('Kavitha Menon')).toBeInTheDocument();
-    expect(screen.getByText(/B\.Sc\. Computer Science \(Unaided\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Staff Coordinator · B\.Sc\. Computer Science \(Unaided\)/)).toBeInTheDocument();
     expect(screen.getByText('Pending activation')).toBeInTheDocument();
     expect(screen.getByText(/Added 10 Jan 2027, 11:00 am/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Resend link' }));
-    expect(await screen.findByText('Activation link sent.')).toBeInTheDocument();
+    expect(await screen.findByText('Activation link queued.')).toBeInTheDocument();
     expect(resendCalls).toBe(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
@@ -468,6 +510,14 @@ describe('Super Admin screens (Phase 6 part 3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivate' }));
     expect(await screen.findByText('Account deactivated.')).toBeInTheDocument();
     expect(deactivateCalls).toBe(1);
+
+    // After deactivation, Delete button appears with confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(deleteCalls).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(await screen.findByText(/Staff account deleted\./)).toBeInTheDocument();
+    expect(deleteCalls).toBe(1);
+    expect(screen.queryByText('Kavitha Menon')).not.toBeInTheDocument();
   });
 
   it('AdminAuditLogPage displays India-time timestamps and filters by action', async () => {

@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 011 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 013 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -58,12 +58,14 @@ describe('migrations', () => {
       '009_format_notification_timestamps.sql',
       '010_email_outbox.sql',
       '011_user_last_login_at.sql',
+      '012_department_name_and_staff_soft_delete.sql',
+      '013_profile_and_email_change_requests.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(11);
+    expect(second.skipped).toHaveLength(13);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -117,7 +119,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(11);
+    expect(result.applied).toHaveLength(13);
   });
 
   it('formats already-saved raw timestamps inside notifications.message to India time via migration 009', async () => {

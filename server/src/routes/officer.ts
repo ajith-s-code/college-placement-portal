@@ -1176,7 +1176,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       name: string;
       email: string;
       register_no: string;
-      department_code: string;
+      department_name: string;
+      department_stream: 'aided' | 'unaided';
       batch_year: number;
       cgpa: string;
       arrears: number;
@@ -1190,7 +1191,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          u.name,
          u.email,
          sp.register_no,
-         dep.code AS department_code,
+         dep.name AS department_name,
+         dep.stream::text AS department_stream,
          sp.batch_year,
          sp.cgpa::text AS cgpa,
          sp.arrears,
@@ -1215,7 +1217,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           name: r.name,
           email: r.email,
           registerNo: r.register_no,
-          departmentCode: r.department_code,
+          departmentName: r.department_name,
+          departmentStream: r.department_stream,
           batchYear: r.batch_year,
           cgpa: Number(r.cgpa),
           arrears: r.arrears,
@@ -1275,7 +1278,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       email: string;
       register_no: string;
       department_id: number;
-      department_code: string;
+      department_name: string;
+      department_stream: 'aided' | 'unaided';
       batch_year: number;
       cgpa: string;
       arrears: number;
@@ -1289,7 +1293,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          u.email,
          sp.register_no,
          u.department_id,
-         dep.code AS department_code,
+         dep.name AS department_name,
+         dep.stream::text AS department_stream,
          sp.batch_year,
          sp.cgpa::text AS cgpa,
          sp.arrears,
@@ -1313,7 +1318,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           email: r.email,
           registerNo: r.register_no,
           departmentId: r.department_id,
-          departmentCode: r.department_code,
+          departmentName: r.department_name,
+          departmentStream: r.department_stream,
           batchYear: r.batch_year,
           cgpa: Number(r.cgpa),
           arrears: r.arrears,

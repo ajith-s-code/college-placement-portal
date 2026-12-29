@@ -246,9 +246,11 @@ describe('Student Phase 6 part 1 screens', () => {
     expect(await screen.findByText('Marked as read.')).toBeInTheDocument();
   });
 
-  it('StudentProfilePage renders read-only academic record, updates name, and uploads PDF resume', async () => {
+  it('StudentProfilePage hides arrears, shows inline resume link, updates name, and submits change/email requests', async () => {
     let resumeFileId: string | null = null;
     let displayName = 'Ananya Verma';
+    let changeReqSent = false;
+    let emailReqSent = false;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -264,11 +266,56 @@ describe('Student Phase 6 part 1 screens', () => {
             registerNo: '2026CSE101',
             batchYear: 2026,
             cgpa: 8.9,
-            arrears: 0,
             resumeFileId,
-            department: { id: 1, code: 'CSE', name: 'Computer Science' },
+            department: { id: 1, name: 'B.Sc. Computer Science', stream: 'unaided' },
           },
         });
+      }
+      if (url.endsWith('/api/student/departments')) {
+        return jsonRes({
+          items: [
+            { id: 1, name: 'B.Sc. Computer Science (Unaided)', stream: 'unaided' },
+            { id: 2, name: 'B.Sc. Computer Science (Aided)', stream: 'aided' },
+          ],
+        });
+      }
+      if (url.endsWith('/api/student/profile/change-requests') && (!init?.method || init.method === 'GET')) {
+        return jsonRes({
+          items: changeReqSent
+            ? [
+                {
+                  id: '9',
+                  status: 'pending',
+                  currentCourseName: 'B.Sc. Computer Science',
+                  currentCourseStream: 'unaided',
+                  requestedRegisterNo: '2026CSE199',
+                  requestedDepartmentId: null,
+                  requestedCourseName: null,
+                  requestedCourseStream: null,
+                  requestedBatchYear: null,
+                  requestedCgpa: null,
+                  reason: null,
+                  reviewNote: null,
+                  reviewedAt: null,
+                  createdAt: '2027-02-05T11:30:00.000Z',
+                },
+              ]
+            : [],
+          pendingEmailChange: emailReqSent
+            ? { newEmail: 'new@fake.edu', expiresAt: '2027-02-06T11:30:00.000Z' }
+            : null,
+        });
+      }
+      if (url.endsWith('/api/student/profile/change-requests') && init?.method === 'POST') {
+        changeReqSent = true;
+        return jsonRes({
+          request: { id: '9', status: 'pending' },
+          message: 'Change request sent to your Staff Coordinator.',
+        }, 201);
+      }
+      if (url.endsWith('/api/student/profile/email-change-request') && init?.method === 'POST') {
+        emailReqSent = true;
+        return jsonRes({ message: 'Confirmation link sent to new email.' });
       }
       if (url.endsWith('/api/student/profile') && init?.method === 'PATCH') {
         displayName = 'Ananya V.';
@@ -291,10 +338,9 @@ describe('Student Phase 6 part 1 screens', () => {
 
     expect(await screen.findByText('2026CSE101')).toBeInTheDocument();
     expect(screen.getByText('8.90')).toBeInTheDocument();
-    // Academic fields must be read-only (not editable inputs)
-    expect(screen.queryByLabelText(/cgpa/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/arrears/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/batch/i)).not.toBeInTheDocument();
+    expect(screen.getByText('B.Sc. Computer Science (Unaided)')).toBeInTheDocument();
+    // Arrears must NOT be shown on student profile
+    expect(screen.queryByText(/arrears/i)).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ananya V.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
@@ -304,9 +350,27 @@ describe('Student Phase 6 part 1 screens', () => {
     fireEvent.change(screen.getByLabelText(/upload resume/i), { target: { files: [pdf] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload resume' }));
     expect(await screen.findByText('Resume uploaded.')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /download pdf/i })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /open resume/i })).toHaveAttribute(
+      'href',
+      '/api/files/new-resume-uuid?inline=1',
+    );
+    expect(screen.getByRole('link', { name: /download pdf/i })).toHaveAttribute(
       'href',
       '/api/files/new-resume-uuid',
     );
+
+    fireEvent.change(screen.getByLabelText(/new email address/i), {
+      target: { value: 'new@fake.edu' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send confirmation link' }));
+    expect(await screen.findByText('Confirmation link sent to new email.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/new register number/i), {
+      target: { value: '2026CSE199' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit change request' }));
+    expect(
+      await screen.findByText('Change request sent to your Staff Coordinator.'),
+    ).toBeInTheDocument();
   });
 });

@@ -153,6 +153,8 @@ export function createApp(options: CreateAppOptions): Express {
       db,
       storage,
       maxResumeBytes: env.MAX_RESUME_BYTES,
+      appBaseUrl: env.APP_BASE_URL,
+      authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
     }),
   );
   app.use('/api/files', createFilesRouter({ db, storage }));

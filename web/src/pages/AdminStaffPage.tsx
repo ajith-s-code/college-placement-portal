@@ -15,7 +15,7 @@ type RoleFilter = 'all' | 'admin' | 'coordinator';
 
 interface DepartmentOption {
   id: number;
-  code: string;
+  departmentName?: string;
   name: string;
   stream: 'aided' | 'unaided';
 }
@@ -26,7 +26,6 @@ interface StaffRow {
   email: string;
   role: 'admin' | 'coordinator';
   departmentId: number | null;
-  departmentCode: string | null;
   departmentName: string | null;
   departmentStream: 'aided' | 'unaided' | null;
   isActive: boolean;
@@ -60,6 +59,7 @@ export function AdminStaffPage() {
   const [editDeptId, setEditDeptId] = useState('');
 
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadDepartments = useCallback(async () => {
@@ -123,7 +123,7 @@ export function AdminStaffPage() {
       setNewEmail('');
       setNewDeptId('');
       await loadStaff(false);
-      setSuccess('Staff account added and activation link sent.');
+      setSuccess('Staff account added and activation link queued.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not add staff account.');
     } finally {
@@ -164,10 +164,29 @@ export function AdminStaffPage() {
         body: JSON.stringify({ isActive: nextActive }),
       });
       setConfirmDeactivateId(null);
+      setConfirmDeleteId(null);
       await loadStaff(false);
       setSuccess(nextActive ? 'Account reactivated.' : 'Account deactivated.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update account status.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (row: StaffRow) => {
+    setError(null);
+    setSuccess(null);
+    setBusyId(row.id);
+    try {
+      await apiRequest(`/api/super-admin/staff/${row.id}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteId(null);
+      await loadStaff(false);
+      setSuccess('Staff account deleted. Their email is now free to reuse.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete staff account.');
     } finally {
       setBusyId(null);
     }
@@ -181,7 +200,7 @@ export function AdminStaffPage() {
       await apiRequest(`/api/super-admin/staff/${row.id}/resend-activation`, {
         method: 'POST',
       });
-      setSuccess('Activation link sent.');
+      setSuccess('Activation link queued.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not send activation link.');
     } finally {
@@ -197,7 +216,7 @@ export function AdminStaffPage() {
             Staff accounts
           </h1>
           <p className="mt-1.5 text-sm text-slate-muted">
-            Manage placement officers and course coordinators.
+            Manage placement officers and course Staff Coordinators.
           </p>
         </div>
 
@@ -228,7 +247,7 @@ export function AdminStaffPage() {
                 required
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="coord@campus-fake.edu"
+                placeholder="staffcoord@campus-fake.edu"
                 className="min-h-[42px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
               />
             </label>
@@ -243,7 +262,7 @@ export function AdminStaffPage() {
                 }}
                 className="min-h-[42px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
               >
-                <option value="coordinator">Coordinator</option>
+                <option value="coordinator">Staff Coordinator</option>
                 <option value="admin">Placement Officer</option>
               </select>
             </label>
@@ -298,7 +317,7 @@ export function AdminStaffPage() {
             [
               { id: 'all', label: 'All' },
               { id: 'admin', label: 'Officers' },
-              { id: 'coordinator', label: 'Coordinators' },
+              { id: 'coordinator', label: 'Staff Coordinators' },
             ] as const
           ).map((option, idx) => (
             <button
@@ -329,13 +348,14 @@ export function AdminStaffPage() {
             {staffData.items.length === 0 ? (
               <EmptyState
                 title="No staff accounts found"
-                description="Add a placement officer or course coordinator above."
+                description="Add a placement officer or Staff Coordinator above."
               />
             ) : (
               <ul className="divide-y divide-rule border border-ink bg-paper">
                 {staffData.items.map((row) => {
                   const isEditing = editingId === row.id;
                   const confirmingDeactivate = confirmDeactivateId === row.id;
+                  const confirmingDelete = confirmDeleteId === row.id;
                   const deptLabel =
                     row.role === 'coordinator' && row.departmentName
                       ? formatCourseStandalone({
@@ -413,9 +433,7 @@ export function AdminStaffPage() {
                               <h3 className="text-base font-bold text-ink">{row.name}</h3>
                               <span
                                 className={`rounded-[2px] px-2 py-0.5 text-xs font-semibold ${
-                                  row.isActive
-                                    ? 'bg-green text-paper'
-                                    : 'bg-rule text-ink'
+                                  row.isActive ? 'bg-green text-paper' : 'bg-rule text-ink'
                                 }`}
                               >
                                 {row.isActive ? 'Active' : 'Inactive'}
@@ -428,7 +446,7 @@ export function AdminStaffPage() {
                             </div>
                             <p className="text-sm text-slate-muted">{row.email}</p>
                             <p className="text-sm text-ink">
-                              {row.role === 'admin' ? 'Placement Officer' : 'Coordinator'} ·{' '}
+                              {row.role === 'admin' ? 'Placement Officer' : 'Staff Coordinator'} ·{' '}
                               {deptLabel}
                             </p>
                             <p className="text-xs text-slate-muted">
@@ -461,20 +479,35 @@ export function AdminStaffPage() {
                             {row.isActive ? (
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeactivateId(row.id)}
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  setConfirmDeactivateId(row.id);
+                                }}
                                 className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
                               >
                                 Deactivate
                               </button>
                             ) : (
-                              <button
-                                type="button"
-                                disabled={busyId === row.id}
-                                onClick={() => void handleToggleActive(row, true)}
-                                className="min-h-[38px] rounded-[2px] border border-green bg-paper px-3 py-1 text-sm font-semibold text-green hover:bg-surface-alt disabled:opacity-60"
-                              >
-                                Activate
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyId === row.id}
+                                  onClick={() => void handleToggleActive(row, true)}
+                                  className="min-h-[38px] rounded-[2px] border border-green bg-paper px-3 py-1 text-sm font-semibold text-green hover:bg-surface-alt disabled:opacity-60"
+                                >
+                                  Activate
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmDeactivateId(null);
+                                    setConfirmDeleteId(row.id);
+                                  }}
+                                  className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
+                                >
+                                  Delete
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>
@@ -498,6 +531,33 @@ export function AdminStaffPage() {
                             <button
                               type="button"
                               onClick={() => setConfirmDeactivateId(null)}
+                              className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {confirmingDelete && (
+                        <div className="flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                          <p className="text-sm text-ink">
+                            Delete <strong>{row.name}</strong> from the staff list and free{' '}
+                            <strong>{row.email}</strong> for reuse? Past records and activity logs
+                            stay intact.
+                          </p>
+                          <div className="flex shrink-0 gap-2">
+                            <button
+                              type="button"
+                              disabled={busyId === row.id}
+                              onClick={() => void handleDelete(row)}
+                              className="min-h-[38px] rounded-[2px] bg-red px-3 py-1 text-sm font-semibold text-paper hover:opacity-90 disabled:opacity-60"
+                            >
+                              Confirm delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
                               className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
                             >
                               Cancel

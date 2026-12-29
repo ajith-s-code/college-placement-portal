@@ -42,7 +42,8 @@ interface ApplicantRow {
   name: string;
   email: string;
   registerNo: string;
-  departmentCode: string;
+  departmentName: string;
+  departmentStream: 'aided' | 'unaided';
   batchYear: number;
   cgpa: number;
   arrears: number;
@@ -719,7 +720,8 @@ export function OfficerDriveDetailPage() {
                           {a.registerNo} · {a.name}
                         </p>
                         <p className="text-xs text-slate-muted">
-                          {a.departmentCode} · Batch {a.batchYear} · CGPA {a.cgpa.toFixed(2)} ·{' '}
+                          {formatCourseStandalone({ name: a.departmentName, stream: a.departmentStream })}{' '}
+                          · Batch {a.batchYear} · CGPA {a.cgpa.toFixed(2)} ·{' '}
                           {a.arrears} arrears
                         </p>
                       </div>

@@ -99,10 +99,17 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
 
     const stream = await deps.storage.getStream(file.storage_key);
     const safeName = sanitizeOriginalFilename(file.original_name);
+    const allowInline =
+      req.query.inline === '1' &&
+      file.purpose === 'student_resume' &&
+      file.mime_type === 'application/pdf';
 
     res.setHeader('Content-Type', file.mime_type);
     res.setHeader('Content-Length', file.size_bytes);
-    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader(
+      'Content-Disposition',
+      `${allowInline ? 'inline' : 'attachment'}; filename="${safeName}"`,
+    );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
 

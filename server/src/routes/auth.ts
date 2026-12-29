@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
-import { hashPassword, verifyDummyPassword, verifyPassword } from '../auth/crypto.js';
+import { hashPassword, sha256Hex, verifyDummyPassword, verifyPassword } from '../auth/crypto.js';
 import {
   buildCsrfCookieOptions,
   buildSessionCookieOptions,
@@ -56,6 +56,12 @@ const activateSchema = z
   .object({
     token: z.string().min(20).max(512),
     password: strongPasswordSchema,
+  })
+  .strict();
+
+const confirmEmailChangeSchema = z
+  .object({
+    token: z.string().min(20).max(512),
   })
   .strict();
 
@@ -118,7 +124,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
          is_active,
          activated_at::text AS activated_at
        FROM users
-       WHERE lower(email) = $1`,
+       WHERE lower(email) = $1 AND deleted_at IS NULL`,
       [normalizedEmail],
     );
 
@@ -297,7 +303,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     }>(
       `SELECT id::text AS id, name, email, is_active, activated_at::text AS activated_at
        FROM users
-       WHERE lower(email) = $1`,
+       WHERE lower(email) = $1 AND deleted_at IS NULL`,
       [normalizedEmail],
     );
 
@@ -425,6 +431,74 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     }
 
     res.status(200).json({ message: 'Account activated. You can now sign in.' });
+  });
+
+  router.post('/confirm-email-change', deps.rateLimiters.tokenConsume, async (req, res) => {
+    const input = confirmEmailChangeSchema.parse(req.body);
+    const tokenHash = sha256Hex(input.token);
+
+    const outcome = await deps.db.withTransaction(async (client) => {
+      const reqRes = await client.query<{
+        id: string;
+        user_id: string;
+        new_email: string;
+      }>(
+        `SELECT id::text AS id, user_id::text AS user_id, new_email
+         FROM email_change_requests
+         WHERE token_hash = $1
+           AND confirmed_at IS NULL
+           AND expires_at > now()
+         FOR UPDATE`,
+        [tokenHash],
+      );
+      const changeReq = reqRes.rows[0];
+      if (!changeReq) {
+        return { kind: 'invalid' as const };
+      }
+
+      const activeUser = await client.query<{ email: string }>(
+        'SELECT email FROM users WHERE id = $1 AND is_active = TRUE AND deleted_at IS NULL',
+        [changeReq.user_id],
+      );
+      if (!activeUser.rows[0]) {
+        return { kind: 'invalid' as const };
+      }
+
+      const conflict = await client.query(
+        'SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2',
+        [changeReq.new_email, changeReq.user_id],
+      );
+      if (conflict.rows[0]) {
+        return { kind: 'conflict' as const };
+      }
+
+      const previousEmail = activeUser.rows[0].email;
+      await client.query('UPDATE users SET email = $2 WHERE id = $1', [
+        changeReq.user_id,
+        changeReq.new_email,
+      ]);
+      await client.query('UPDATE email_change_requests SET confirmed_at = now() WHERE id = $1', [
+        changeReq.id,
+      ]);
+      await writeAuditLog(client, {
+        actorId: changeReq.user_id,
+        action: 'auth.email_changed',
+        details: { previousEmail, newEmail: changeReq.new_email },
+      });
+      return { kind: 'ok' as const, newEmail: changeReq.new_email };
+    });
+
+    if (outcome.kind === 'invalid') {
+      throw new AppError(400, GENERIC_INVALID_TOKEN_ERROR, { code: 'invalid_token' });
+    }
+    if (outcome.kind === 'conflict') {
+      throw new AppError(409, 'That email address is already in use.', { code: 'email_in_use' });
+    }
+
+    res.status(200).json({
+      message: `Your email has been updated to ${outcome.newEmail}.`,
+      email: outcome.newEmail,
+    });
   });
 
   return router;

@@ -252,6 +252,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /super-admin/staff', method: 'get', path: '/api/super-admin/staff', allowed: ['super_admin'] },
       { label: 'POST /super-admin/staff', method: 'post', path: '/api/super-admin/staff', allowed: ['super_admin'], body: {} },
       { label: 'PATCH /super-admin/staff/:id', method: 'patch', path: `/api/super-admin/staff/${fx.offId}`, allowed: ['super_admin'], body: {} },
+      { label: 'DELETE /super-admin/staff/:id', method: 'delete', path: `/api/super-admin/staff/${fx.offId}`, allowed: ['super_admin'] },
       { label: 'POST /super-admin/staff/:id/resend-activation', method: 'post', path: `/api/super-admin/staff/${fx.offId}/resend-activation`, allowed: ['super_admin'] },
       { label: 'GET /super-admin/audit-logs', method: 'get', path: '/api/super-admin/audit-logs', allowed: ['super_admin'] },
 
@@ -280,9 +281,16 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /coordinator/drives/:id/results', method: 'get', path: `/api/coordinator/drives/${fx.cseDriveId}/results`, allowed: ['coordinator'] },
       { label: 'GET /coordinator/students', method: 'get', path: '/api/coordinator/students', allowed: ['coordinator'] },
       { label: 'GET /coordinator/students/:id', method: 'get', path: `/api/coordinator/students/${fx.stuCseId}`, allowed: ['coordinator'] },
+      { label: 'GET /coordinator/profile-change-requests', method: 'get', path: '/api/coordinator/profile-change-requests', allowed: ['coordinator'] },
+      { label: 'POST /coordinator/profile-change-requests/:id/approve', method: 'post', path: '/api/coordinator/profile-change-requests/999999/approve', allowed: ['coordinator'], body: {} },
+      { label: 'POST /coordinator/profile-change-requests/:id/reject', method: 'post', path: '/api/coordinator/profile-change-requests/999999/reject', allowed: ['coordinator'], body: {} },
 
       // Student (CSE eligible student — tested against CSE drive)
       { label: 'GET /student/profile', method: 'get', path: '/api/student/profile', allowed: ['student'] },
+      { label: 'GET /student/departments', method: 'get', path: '/api/student/departments', allowed: ['student'] },
+      { label: 'GET /student/profile/change-requests', method: 'get', path: '/api/student/profile/change-requests', allowed: ['student'] },
+      { label: 'POST /student/profile/change-requests', method: 'post', path: '/api/student/profile/change-requests', allowed: ['student'], body: {} },
+      { label: 'POST /student/profile/email-change-request', method: 'post', path: '/api/student/profile/email-change-request', allowed: ['student'], body: {} },
       { label: 'PATCH /student/profile', method: 'patch', path: '/api/student/profile', allowed: ['student'], body: {} },
       { label: 'POST /student/profile/resume', method: 'post', path: '/api/student/profile/resume', allowed: ['student'] },
       { label: 'GET /student/drives/open', method: 'get', path: '/api/student/drives/open', allowed: ['student'] },

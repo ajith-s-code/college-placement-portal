@@ -8,13 +8,15 @@ import {
   SuccessBanner,
 } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
+import { formatCourseStandalone } from '../lib/courses';
 
 interface StudentRow {
   id: string;
   name: string;
   email: string;
   registerNo: string;
-  departmentCode: string;
+  departmentName: string;
+  departmentStream: 'aided' | 'unaided';
   batchYear: number;
   cgpa: number;
   arrears: number;
@@ -38,7 +40,8 @@ interface CsvPreview {
     name: string;
     email: string;
     registerNo: string;
-    departmentCode: string;
+    courseName: string;
+    stream: 'aided' | 'unaided';
     batchYear: number;
     cgpa: number;
     arrears: number;
@@ -153,7 +156,8 @@ export function OfficerStudentsPage() {
           </div>
           <div className="space-y-4 px-4 py-5 sm:px-5">
             <p className="text-sm text-slate-muted">
-              Required columns: <code>name, email, register_no, department_code, batch_year, cgpa, arrears</code>.
+              Required columns: <code>name, email, register_no, course_name, stream, batch_year, cgpa, arrears</code>{' '}
+              (where <code>stream</code> is <code>aided</code> or <code>unaided</code>).
               Review the preview before anything is saved.
             </p>
             <form
@@ -237,7 +241,7 @@ export function OfficerStudentsPage() {
                         <tr>
                           <th className="px-3 py-2 font-semibold text-ink">Register no</th>
                           <th className="px-3 py-2 font-semibold text-ink">Name</th>
-                          <th className="px-3 py-2 font-semibold text-ink">Dept</th>
+                          <th className="px-3 py-2 font-semibold text-ink">Course</th>
                           <th className="px-3 py-2 font-semibold text-ink">Batch</th>
                           <th className="px-3 py-2 font-semibold text-ink">CGPA</th>
                           <th className="px-3 py-2 font-semibold text-ink">Arrears</th>
@@ -248,7 +252,9 @@ export function OfficerStudentsPage() {
                           <tr key={row.registerNo}>
                             <td className="px-3 py-2 font-semibold text-ink">{row.registerNo}</td>
                             <td className="px-3 py-2 text-ink">{row.name}</td>
-                            <td className="px-3 py-2 text-ink">{row.departmentCode}</td>
+                            <td className="px-3 py-2 text-ink">
+                              {row.courseName} ({row.stream === 'aided' ? 'Aided' : 'Unaided'})
+                            </td>
                             <td className="px-3 py-2 text-ink">{row.batchYear}</td>
                             <td className="px-3 py-2 text-ink">{row.cgpa.toFixed(2)}</td>
                             <td className="px-3 py-2 text-ink">{row.arrears}</td>
@@ -338,10 +344,10 @@ export function OfficerStudentsPage() {
             <div className="border border-ink bg-paper">
               <div
                 aria-hidden="true"
-                className="font-board hidden grid-cols-[1fr_7rem_8rem_6.5rem] gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
+                className="font-board hidden grid-cols-[1fr_13rem_8rem_6.5rem] gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
               >
                 <span>Student</span>
-                <span>Dept / batch</span>
+                <span>Course / batch</span>
                 <span>Academics</span>
                 <span className="text-right">Resume</span>
               </div>
@@ -349,7 +355,7 @@ export function OfficerStudentsPage() {
                 {data.items.map((s) => (
                   <li
                     key={s.id}
-                    className="flex flex-col gap-2 px-4 py-3.5 md:grid md:grid-cols-[1fr_7rem_8rem_6.5rem] md:items-center md:gap-4"
+                    className="flex flex-col gap-2 px-4 py-3.5 md:grid md:grid-cols-[1fr_13rem_8rem_6.5rem] md:items-center md:gap-4"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-ink">
@@ -360,7 +366,8 @@ export function OfficerStudentsPage() {
                       </p>
                     </div>
                     <p className="text-sm font-semibold text-ink">
-                      {s.departmentCode} · {s.batchYear}
+                      {formatCourseStandalone({ name: s.departmentName, stream: s.departmentStream })}{' '}
+                      · {s.batchYear}
                     </p>
                     <p className="text-sm text-ink">
                       {s.cgpa.toFixed(2)} · {s.arrears} arr.

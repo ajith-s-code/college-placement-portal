@@ -239,25 +239,27 @@ describe('Super Admin API & access guards', () => {
 
     // CSRF enforced on state-changing super-admin route
     expect(
-      (await sa.agent.post('/api/super-admin/departments').send({ code: 'ECE', name: 'Electronics' })).status,
+      (await sa.agent.post('/api/super-admin/departments').send({ departmentName: 'Electronics', name: 'B.Sc. Electronics', stream: 'unaided' })).status,
     ).toBe(403);
 
-    // Create & update department
+    // Create & update department (code auto-generated and hidden from response)
     const deptCreate = await sa.agent
       .post('/api/super-admin/departments')
       .set('X-CSRF-Token', sa.csrf)
-      .send({ code: 'ece', name: 'Electronics' });
+      .send({ departmentName: 'Electronics', name: 'B.Sc. Electronics', stream: 'unaided' });
     expect(deptCreate.status).toBe(201);
     const eceId = deptCreate.body.department.id as number;
-    expect(deptCreate.body.department.code).toBe('ECE');
+    expect(deptCreate.body.department.code).toBeUndefined();
+    expect(deptCreate.body.department.departmentName).toBe('Electronics');
+    expect(deptCreate.body.department.stream).toBe('unaided');
 
-    // Duplicate department -> 409
+    // Duplicate course name -> 409
     expect(
       (
         await sa.agent
           .post('/api/super-admin/departments')
           .set('X-CSRF-Token', sa.csrf)
-          .send({ code: 'ECE', name: 'Other Name' })
+          .send({ departmentName: 'Other Dept', name: 'B.Sc. Electronics', stream: 'aided' })
       ).status,
     ).toBe(409);
 
@@ -308,6 +310,15 @@ describe('Super Admin API & access guards', () => {
     );
     expect(inAppCount).toBe(0);
 
+    // Cannot delete an active staff account
+    expect(
+      (
+        await sa.agent
+          .delete(`/api/super-admin/staff/${w.officerId}`)
+          .set('X-CSRF-Token', sa.csrf)
+      ).status,
+    ).toBe(400);
+
     // Deactivating an active officer immediately revokes their session
     const deactivate = await sa.agent
       .patch(`/api/super-admin/staff/${w.officerId}`)
@@ -316,10 +327,33 @@ describe('Super Admin API & access guards', () => {
     expect(deactivate.status).toBe(200);
     expect((await off.agent.get('/api/officer/drives')).status).toBe(401);
 
+    // Deleting a deactivated staff account removes from list, frees email, preserves audit log & user ID
+    const delRes = await sa.agent
+      .delete(`/api/super-admin/staff/${w.officerId}`)
+      .set('X-CSRF-Token', sa.csrf);
+    expect(delRes.status).toBe(200);
+
+    const staffAfterDel = await sa.agent.get('/api/super-admin/staff?page=1&limit=50');
+    expect(staffAfterDel.body.items.some((s: { id: string }) => s.id === w.officerId)).toBe(false);
+
+    // Freed email can immediately be reused for a brand-new account
+    const reuseEmail = await sa.agent
+      .post('/api/super-admin/staff')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ name: 'New Officer', email: 'officer@fake.edu', role: 'admin' });
+    expect(reuseEmail.status).toBe(201);
+
+    // Past user row still exists (keeps all FK references & activity logs intact)
+    const tombstoneCheck = await w.db.query<{ deleted_at: string | null }>(
+      'SELECT deleted_at::text AS deleted_at FROM users WHERE id = $1',
+      [w.officerId],
+    );
+    expect(tombstoneCheck.rows[0]!.deleted_at).not.toBeNull();
+
     // Audit log records changes & supports pagination
-    const logs = await sa.agent.get('/api/super-admin/audit-logs?page=1&limit=2');
+    const logs = await sa.agent.get('/api/super-admin/audit-logs?page=1&limit=5');
     expect(logs.status).toBe(200);
-    expect(logs.body.items).toHaveLength(2);
+    expect(logs.body.items.some((l: { action: string }) => l.action === 'staff.deleted')).toBe(true);
     expect(logs.body.pagination.total).toBeGreaterThanOrEqual(4);
   });
 });
@@ -443,10 +477,10 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
     // Invalid CSV: duplicate reg no, duplicate email, existing staff email, unknown dept
     const badCsv = Buffer.from(
       [
-        'name,email,register_no,department_code,batch_year,cgpa,arrears',
-        'Staff Collision,officer@fake.edu,2026CSE901,CSE,2026,8.0,0',
-        'Dup One,dup@fake.edu,2026CSE902,NOPE,2026,11.0,0',
-        'Dup Two,dup@fake.edu,2026CSE902,CSE,2026,8.0,0',
+        'name,email,register_no,course_name,stream,batch_year,cgpa,arrears',
+        'Staff Collision,officer@fake.edu,2026CSE901,Computer Science,unaided,2026,8.0,0',
+        'Dup One,dup@fake.edu,2026CSE902,Unknown Course,unaided,2026,11.0,0',
+        'Dup Two,dup@fake.edu,2026CSE902,Computer Science,unaided,2026,8.0,0',
       ].join('\n'),
       'utf8',
     );
@@ -476,11 +510,11 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
     // Exceed max row limit -> 400
     const tooManyRows = Buffer.from(
       [
-        'name,email,register_no,department_code,batch_year,cgpa,arrears',
-        'S1,s1@fake.edu,2026CSE801,CSE,2026,8.0,0',
-        'S2,s2@fake.edu,2026CSE802,CSE,2026,8.0,0',
-        'S3,s3@fake.edu,2026CSE803,CSE,2026,8.0,0',
-        'S4,s4@fake.edu,2026CSE804,CSE,2026,8.0,0',
+        'name,email,register_no,course_name,stream,batch_year,cgpa,arrears',
+        'S1,s1@fake.edu,2026CSE801,Computer Science,unaided,2026,8.0,0',
+        'S2,s2@fake.edu,2026CSE802,Computer Science,unaided,2026,8.0,0',
+        'S3,s3@fake.edu,2026CSE803,Computer Science,unaided,2026,8.0,0',
+        'S4,s4@fake.edu,2026CSE804,Computer Science,unaided,2026,8.0,0',
       ].join('\n'),
       'utf8',
     );
@@ -496,9 +530,9 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
     // Valid CSV: preview writes nothing, confirm saves all & sends activation links
     const goodCsv = Buffer.from(
       [
-        'name,email,register_no,department_code,batch_year,cgpa,arrears',
-        'New One,new1@fake.edu,2026CSE701,CSE,2026,8.4,0',
-        'New Two,new2@fake.edu,2026IT701,IT,2026,7.9,1',
+        'name,email,register_no,course_name,stream,batch_year,cgpa,arrears',
+        'New One,new1@fake.edu,2026CSE701,Computer Science,unaided,2026,8.4,0',
+        'New Two,new2@fake.edu,2026IT701,Information Technology,unaided,2026,7.9,1',
       ].join('\n'),
       'utf8',
     );
@@ -895,5 +929,153 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     expect((await stuCse1.agent.get(`/api/files/${attFileId}`)).status).toBe(200);
     expect((await stuCse2.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
     expect((await sa.agent.get(`/api/files/${attFileId}`)).status).toBe(403);
+  });
+});
+
+describe('Profile change requests, email confirmation, and inline PDF resume link', () => {
+  it('enforces approval permissions, keeps old values until approval, refuses duplicates, and confirms email via new-address link', async () => {
+    const w = await setupWorld();
+    const sa = await w.login('sa@fake.edu');
+    const off = await w.login('officer@fake.edu');
+    const coordCse = await w.login('coord.cse@fake.edu');
+    const coordIt = await w.login('coord.it@fake.edu');
+    const stuCse1 = await w.login('ananya@fake.edu');
+
+    // Duplicate register number refused on request
+    const dupRegRes = await stuCse1.agent
+      .post('/api/student/profile/change-requests')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .send({ requestedRegisterNo: '2026CSE002' });
+    expect(dupRegRes.status).toBe(409);
+
+    // Valid request for register number, course, batch year, and CGPA
+    const createReq = await stuCse1.agent
+      .post('/api/student/profile/change-requests')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .send({
+        requestedRegisterNo: '2026CSE999',
+        requestedDepartmentId: w.itId,
+        requestedBatchYear: 2027,
+        requestedCgpa: 9.25,
+        reason: 'University correction memo',
+      });
+    expect(createReq.status).toBe(201);
+    const requestId = createReq.body.request.id as string;
+
+    // Duplicate pending request refused
+    expect(
+      (
+        await stuCse1.agent
+          .post('/api/student/profile/change-requests')
+          .set('X-CSRF-Token', stuCse1.csrf)
+          .send({ requestedCgpa: 9.0 })
+      ).status,
+    ).toBe(409);
+
+    // Old values remain active before approval
+    const beforeApprove = await stuCse1.agent.get('/api/student/profile');
+    expect(beforeApprove.body.profile.registerNo).toBe('2026CSE001');
+    expect(beforeApprove.body.profile.department.id).toBe(w.cseId);
+    expect(beforeApprove.body.profile.batchYear).toBe(2026);
+    expect(beforeApprove.body.profile.cgpa).toBe(8.8);
+
+    // Permission checks: student CANNOT approve own change; officer, super admin, and IT coordinator CANNOT approve/reject
+    for (const actor of [stuCse1, off, sa, coordIt]) {
+      expect(
+        (
+          await actor.agent
+            .post(`/api/coordinator/profile-change-requests/${requestId}/approve`)
+            .set('X-CSRF-Token', actor.csrf)
+            .send({})
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await actor.agent
+            .post(`/api/coordinator/profile-change-requests/${requestId}/reject`)
+            .set('X-CSRF-Token', actor.csrf)
+            .send({})
+        ).status,
+      ).toBe(403);
+    }
+
+    // IT coordinator cannot see CSE student's request
+    const itReqList = await coordIt.agent.get('/api/coordinator/profile-change-requests?status=pending');
+    expect(itReqList.body.items).toEqual([]);
+
+    // CSE Staff Coordinator sees and approves the request
+    const cseReqList = await coordCse.agent.get('/api/coordinator/profile-change-requests?status=pending');
+    expect(cseReqList.body.items).toHaveLength(1);
+    const approveRes = await coordCse.agent
+      .post(`/api/coordinator/profile-change-requests/${requestId}/approve`)
+      .set('X-CSRF-Token', coordCse.csrf)
+      .send({ note: 'Verified' });
+    expect(approveRes.status).toBe(200);
+
+    // New values now apply
+    const afterApprove = await stuCse1.agent.get('/api/student/profile');
+    expect(afterApprove.body.profile.registerNo).toBe('2026CSE999');
+    expect(afterApprove.body.profile.department.id).toBe(w.itId);
+    expect(afterApprove.body.profile.batchYear).toBe(2027);
+    expect(afterApprove.body.profile.cgpa).toBe(9.25);
+
+    // Re-approving already reviewed request -> 403 (student moved to IT) or 409
+    expect(
+      (
+        await coordIt.agent
+          .post(`/api/coordinator/profile-change-requests/${requestId}/approve`)
+          .set('X-CSRF-Token', coordIt.csrf)
+          .send({})
+      ).status,
+    ).toBe(403);
+
+    // Email change: refuse email already in use
+    const takenEmail = await stuCse1.agent
+      .post('/api/student/profile/email-change-request')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .send({ newEmail: 'rohan@fake.edu' });
+    expect(takenEmail.status).toBe(409);
+
+    // Valid email change request sends confirmation link to NEW address via worker; old email stays active
+    const emailReq = await stuCse1.agent
+      .post('/api/student/profile/email-change-request')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .send({ newEmail: 'ananya.new@fake.edu' });
+    expect(emailReq.status).toBe(200);
+    expect((await stuCse1.agent.get('/api/student/profile')).body.profile.email).toBe('ananya@fake.edu');
+
+    const worker = new NotificationWorker({ db: w.db, mailer: w.mailer, batchSize: 10 });
+    await worker.runOnce();
+    const sent = w.mailer.getOutbox!().find((m) => m.to === 'ananya.new@fake.edu');
+    expect(sent).toBeDefined();
+    const tokenMatch = /token=([A-Za-z0-9_-]+)/.exec(sent!.text);
+    expect(tokenMatch).not.toBeNull();
+    const rawToken = decodeURIComponent(tokenMatch![1]!);
+
+    // Confirm email change updates email & token is single-use
+    const confirmRes = await request(w.app)
+      .post('/api/auth/confirm-email-change')
+      .send({ token: rawToken });
+    expect(confirmRes.status).toBe(200);
+    expect((await stuCse1.agent.get('/api/student/profile')).body.profile.email).toBe('ananya.new@fake.edu');
+    expect(
+      (await request(w.app).post('/api/auth/confirm-email-change').send({ token: rawToken })).status,
+    ).toBe(400);
+
+    // Resume upload + inline open link (?inline=1) strictly checked
+    const uploadRes = await stuCse1.agent
+      .post('/api/student/profile/resume')
+      .set('X-CSRF-Token', stuCse1.csrf)
+      .attach('file', FAKE_PDF, { filename: 'cv.pdf', contentType: 'application/pdf' });
+    expect(uploadRes.status).toBe(200);
+    const resumeId = uploadRes.body.resume.fileId as string;
+
+    const inlineOwn = await stuCse1.agent.get(`/api/files/${resumeId}?inline=1`);
+    expect(inlineOwn.status).toBe(200);
+    expect(inlineOwn.headers['content-disposition']).toMatch(/^inline;/);
+    expect(inlineOwn.headers['x-content-type-options']).toBe('nosniff');
+    expect((await off.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(200);
+    expect((await coordCse.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(403);
+    expect((await coordIt.agent.get(`/api/files/${resumeId}?inline=1`)).status).toBe(403);
   });
 });

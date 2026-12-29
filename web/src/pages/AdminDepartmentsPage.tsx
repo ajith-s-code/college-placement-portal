@@ -14,7 +14,7 @@ type StreamFilter = 'all' | 'aided' | 'unaided';
 
 interface DepartmentRow {
   id: number;
-  code: string;
+  departmentName: string;
   name: string;
   stream: 'aided' | 'unaided';
   studentCount: number;
@@ -33,13 +33,13 @@ export function AdminDepartmentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const [newCode, setNewCode] = useState('');
+  const [newDepartmentName, setNewDepartmentName] = useState('');
   const [newName, setNewName] = useState('');
   const [newStream, setNewStream] = useState<'aided' | 'unaided'>('unaided');
   const [saving, setSaving] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editCode, setEditCode] = useState('');
+  const [editDepartmentName, setEditDepartmentName] = useState('');
   const [editName, setEditName] = useState('');
   const [editStream, setEditStream] = useState<'aided' | 'unaided'>('unaided');
 
@@ -71,12 +71,12 @@ export function AdminDepartmentsPage() {
       await apiRequest('/api/super-admin/departments', {
         method: 'POST',
         body: JSON.stringify({
-          code: newCode.trim().toUpperCase(),
+          departmentName: newDepartmentName.trim(),
           name: newName.trim(),
           stream: newStream,
         }),
       });
-      setNewCode('');
+      setNewDepartmentName('');
       setNewName('');
       setNewStream('unaided');
       await loadDepartments(false);
@@ -96,7 +96,7 @@ export function AdminDepartmentsPage() {
       await apiRequest(`/api/super-admin/departments/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          code: editCode.trim().toUpperCase(),
+          departmentName: editDepartmentName.trim(),
           name: editName.trim(),
           stream: editStream,
         }),
@@ -145,20 +145,20 @@ export function AdminDepartmentsPage() {
           className="space-y-4 border border-ink bg-paper p-4"
         >
           <h2 className="text-xl font-bold text-ink">Add department</h2>
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-3">
             <label className="block space-y-1">
-              <span className="text-sm font-semibold text-ink">Code</span>
+              <span className="text-sm font-semibold text-ink">Department name</span>
               <input
                 type="text"
                 required
-                value={newCode}
-                onChange={(e) => setNewCode(e.target.value)}
-                placeholder="U-DS"
-                className="min-h-[42px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink uppercase"
+                value={newDepartmentName}
+                onChange={(e) => setNewDepartmentName(e.target.value)}
+                placeholder="Computer Science"
+                className="min-h-[42px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
               />
             </label>
-            <label className="block space-y-1 sm:col-span-2">
-              <span className="text-sm font-semibold text-ink">Course name</span>
+            <label className="block space-y-1">
+              <span className="text-sm font-semibold text-ink">Course</span>
               <input
                 type="text"
                 required
@@ -245,24 +245,25 @@ export function AdminDepartmentsPage() {
                   <ul className="divide-y divide-rule border border-ink bg-paper">
                     {group.items.map((dept) => {
                       const isEditing = editingId === dept.id;
+                      const cleanCourse = formatCourseInGroup(dept.name);
                       return (
                         <li key={dept.id} className="px-4 py-3.5">
                           {isEditing ? (
                             <div className="space-y-3">
-                              <div className="grid gap-3 sm:grid-cols-4">
+                              <div className="grid gap-3 sm:grid-cols-3">
                                 <label className="block space-y-1">
-                                  <span className="text-xs font-semibold text-ink">Code</span>
+                                  <span className="text-xs font-semibold text-ink">
+                                    Department name
+                                  </span>
                                   <input
                                     type="text"
-                                    value={editCode}
-                                    onChange={(e) => setEditCode(e.target.value)}
-                                    className="min-h-[40px] w-full rounded-[2px] border border-ink bg-paper px-2.5 text-sm text-ink uppercase"
+                                    value={editDepartmentName}
+                                    onChange={(e) => setEditDepartmentName(e.target.value)}
+                                    className="min-h-[40px] w-full rounded-[2px] border border-ink bg-paper px-2.5 text-sm text-ink"
                                   />
                                 </label>
-                                <label className="block space-y-1 sm:col-span-2">
-                                  <span className="text-xs font-semibold text-ink">
-                                    Course name
-                                  </span>
+                                <label className="block space-y-1">
+                                  <span className="text-xs font-semibold text-ink">Course</span>
                                   <input
                                     type="text"
                                     value={editName}
@@ -305,14 +306,13 @@ export function AdminDepartmentsPage() {
                           ) : (
                             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                               <div className="min-w-0">
-                                <div className="flex flex-wrap items-baseline gap-2">
-                                  <h3 className="text-base font-bold text-ink">
-                                    {formatCourseInGroup(dept.name)}
-                                  </h3>
-                                  <span className="text-xs font-semibold text-slate-muted">
-                                    {dept.code}
-                                  </span>
-                                </div>
+                                <h3 className="text-base font-bold text-ink">{cleanCourse}</h3>
+                                {dept.departmentName &&
+                                  dept.departmentName.toLowerCase() !== cleanCourse.toLowerCase() && (
+                                    <p className="text-xs font-semibold text-slate-muted">
+                                      Department: {dept.departmentName}
+                                    </p>
+                                  )}
                                 <p className="mt-0.5 text-sm text-slate-muted">
                                   {dept.studentCount}{' '}
                                   {dept.studentCount === 1 ? 'student' : 'students'} ·{' '}
@@ -324,8 +324,8 @@ export function AdminDepartmentsPage() {
                                     }
                                   >
                                     {dept.hasActiveCoordinator
-                                      ? 'Coordinator assigned'
-                                      : 'No active coordinator'}
+                                      ? 'Staff Coordinator assigned'
+                                      : 'No active Staff Coordinator'}
                                   </span>
                                 </p>
                               </div>
@@ -333,7 +333,7 @@ export function AdminDepartmentsPage() {
                                 type="button"
                                 onClick={() => {
                                   setEditingId(dept.id);
-                                  setEditCode(dept.code);
+                                  setEditDepartmentName(dept.departmentName);
                                   setEditName(dept.name);
                                   setEditStream(dept.stream);
                                 }}

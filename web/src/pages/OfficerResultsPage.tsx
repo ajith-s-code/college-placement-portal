@@ -9,6 +9,7 @@ import {
 } from '../components/FeedbackStates';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
+import { formatCourseStandalone } from '../lib/courses';
 
 interface DriveOption {
   id: string;
@@ -28,7 +29,8 @@ interface ApplicantRow {
   applicationId: string;
   registerNo: string;
   name: string;
-  departmentCode: string;
+  departmentName: string;
+  departmentStream: 'aided' | 'unaided';
   status: BoardStatus;
 }
 
@@ -460,7 +462,9 @@ export function OfficerResultsPage() {
                         <p className="text-sm font-bold text-ink">
                           {a.registerNo} · {a.name}
                         </p>
-                        <p className="text-xs text-slate-muted">{a.departmentCode}</p>
+                        <p className="text-xs text-slate-muted">
+                          {formatCourseStandalone({ name: a.departmentName, stream: a.departmentStream })}
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <StatusFlap status={a.status} />

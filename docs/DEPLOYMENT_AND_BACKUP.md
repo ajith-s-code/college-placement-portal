@@ -135,7 +135,7 @@ sudo mkdir -p /var/lib/placement/uploads
 sudo chown -R placement:placement /var/lib/placement/uploads
 sudo chmod 700 /var/lib/placement/uploads
 
-# Run migrations (001 through 010)
+# Run migrations (001 through 013)
 set -a && source /etc/placement/portal.env && set +a
 npm run db:migrate
 
@@ -333,7 +333,7 @@ Record the date and result of each restore drill in your campus operations log.
   Deactivate or remove them on a pre-launch database (and delete any fake companies/drives/prep items).
 - [ ] Run `npm run db:migrate`, then `npm run bootstrap:admin` once with a real campus Super Admin email and a unique 16+ character password.
 - [ ] Remove `SUPER_ADMIN_PASSWORD` from `/etc/placement/portal.env` after signing in.
-- [ ] Super Admin enters the real departments/courses (Aided and Unaided) and creates real Placement Officer and Coordinator accounts via the **Staff** screen (they receive single-use activation links).
+- [ ] Super Admin enters the real departments/courses (department name, course name, and Aided or Unaided) and creates real Placement Officer and Staff Coordinator accounts via the **Staff** screen (they receive single-use activation links).
 
 ### Security & runtime verification
 - [ ] `NODE_ENV=production`, `APP_BASE_URL=https://...`, `SESSION_COOKIE_SECURE=true`, `TRUST_PROXY=true`.

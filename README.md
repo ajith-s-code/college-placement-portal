@@ -93,7 +93,7 @@ DEV_STUDENT_PASSWORD=<YOUR_DEV_STUDENT_PASSWORD_12_PLUS_CHARS>
 
 ### 4. Run database migrations
 
-This creates all tables, views, triggers, and rules (`001` through `010`). It is safe to re-run and never deletes existing data.
+This creates all tables, views, triggers, and rules (`001` through `013`). It is safe to re-run and never deletes existing data.
 
 ```powershell
 npm.cmd run db:migrate
@@ -113,7 +113,7 @@ npm.cmd run db:seed
 | --- | --- | --- |
 | Super Admin | `superadmin@campus-fake.edu` | `DEV_SUPER_ADMIN_PASSWORD` |
 | Placement Officer | `officer1@campus-fake.edu` | `DEV_OFFICER_PASSWORD` |
-| Coordinator (`U-CS` Unaided) | `coord.ucs@campus-fake.edu` | `DEV_COORDINATOR_PASSWORD` |
+| Staff Coordinator (B.Sc. Computer Science — Unaided) | `coord.ucs@campus-fake.edu` | `DEV_COORDINATOR_PASSWORD` |
 | Student (`2026UCS101`, `U-CS` Unaided) | `2026ucs101@student-fake.edu` | `DEV_STUDENT_PASSWORD` |
 
 Or, if you want a clean database with only a Super Admin account (no fake data), skip `db:seed` and run:
@@ -158,7 +158,7 @@ With `EMAIL_MODE=console`, activation links, password reset links, and alert ema
 ## Project layout
 
 ```text
-migrations/        Ordered SQL migrations (001_initial_schema.sql – 009_...)
+migrations/        Ordered SQL migrations (001_initial_schema.sql – 013_...)
 server/            Express 5 + TypeScript API, auth, RBAC, storage, worker
   src/
     auth/          Argon2id hashing, sessions, tokens, Turnstile, audit log

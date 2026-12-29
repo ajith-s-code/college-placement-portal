@@ -50,7 +50,7 @@ const ADMIN_NAV: NavItem[] = [
 const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
   admin: 'Placement Officer',
-  coordinator: 'Coordinator',
+  coordinator: 'Staff Coordinator',
   student: 'Student',
 };
 
@@ -77,7 +77,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     user?.role === 'admin'
       ? 'Officer navigation'
       : user?.role === 'coordinator'
-        ? 'Coordinator navigation'
+        ? 'Staff Coordinator navigation'
         : user?.role === 'super_admin'
           ? 'Admin navigation'
           : 'Student navigation';
