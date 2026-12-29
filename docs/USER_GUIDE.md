@@ -37,10 +37,11 @@ Your home screen is the **Board**, designed to show what needs your attention fi
 - Filter between **All** and **Unread**, mark individual alerts read, or click **Mark all read**.
 
 ### Profile
-- Shows your **name**, **register number**, **email**, **course**, **batch year**, **CGPA**, and **resume**. *(Active arrears are kept internally for eligibility rules and are not shown on your profile.)*
+- Shows your **name**, **register number**, **email**, **course**, **batch year**, **CGPA** (optional—shows **Not provided** when empty), and **resume**. *(Active arrears are kept internally for eligibility rules and are not shown on your profile.)*
+- Update your **display name** and **CGPA** directly under **Display name and CGPA**—no coordinator approval is needed for CGPA, and leaving it blank clears it.
 - Upload or replace your **resume (PDF only, max 5 MB)**—click **Open resume** to view it in a new tab or **Download PDF** to save it. Resumes are visible only to you and Placement Officers (never Staff Coordinators or other students).
 - **Change email address:** enter a new email and click **Send confirmation link**. Your old email stays active until you open the link sent to the new address and confirm it. Emails already in use are refused.
-- **Request academic record change:** submit changes to your **register number**, **course**, **batch year**, or **CGPA** (with an optional note). The **Staff Coordinator of your current course** reviews the request—your old values stay in effect until approved. Register numbers already in use are refused.
+- **Request academic record change:** submit changes to your **register number**, **course**, or **batch year** (with an optional note). The **Staff Coordinator of your current course** reviews the request—your old values stay in effect until approved. Register numbers already in use are refused.
 - Click **Change password** to update your password and sign out any other devices.
 
 ---
@@ -58,7 +59,7 @@ Staff Coordinators track participation, students, and results **only for their a
   3. **Results** — round-by-round outcomes (`Cleared`, `Not cleared`, `Absent`, or `Pending`) with the final round marked **(Final)**.
 
 ### Students (`/coordinator/students`)
-- **Pending profile change requests:** approve or reject student requests to change register number, course, batch year, or CGPA for students **currently in your course** (with an optional note). Students are notified automatically.
+- **Pending profile change requests:** approve or reject student requests to change register number, course, or batch year for students **currently in your course** (with an optional note). Students are notified automatically.
 - **Student list (read-only):** view name, register number, batch year, account status (**Not activated**, **Never signed in**, or **Last signed in** in India time), number of drives registered for, and any selection.
 - Search by name or register number, and filter by **Never signed in** or **Not registered for any drive**.
 
@@ -72,7 +73,7 @@ The officer workspace is an efficient posting and results desk covering all cour
 - Add and edit companies (optional website link must use `https://`). Search by name.
 
 ### Drives (`/officer`)
-- Create draft drives linked to a company, with drive date, closing deadline, location, package details, minimum CGPA, maximum arrears, eligible batch years, and eligible courses.
+- Create draft drives linked to a company, with drive date, closing deadline, location, package details, maximum arrears, eligible batch years, and eligible courses. (Drives do not filter by CGPA.)
 - Eligible courses are grouped under **Aided** and **Unaided**, with **Select all** and **Clear** controls for each group. Only clean course names appear under the group headings.
 - Open a drive to:
   - **Edit eligibility** (if a drive is already published, newly eligible students are automatically notified without duplicates).
@@ -84,7 +85,7 @@ The officer workspace is an efficient posting and results desk covering all cour
 ### Students (`/officer/students`)
 - Search and browse students across courses and download their resumes (PDF).
 - **Import students by CSV:**
-  1. Upload a `.csv` file with columns: `name`, `email`, `register_no`, `course_name`, `stream`, `batch_year`, `cgpa`, `arrears` (where `stream` is `aided` or `unaided`—do **not** use department codes).
+  1. Upload a `.csv` file with required columns: `name`, `email`, `register_no`, `course_name`, `stream`, `batch_year`, `arrears` (where `stream` is `aided` or `unaided`—do **not** use department codes). Optional column `cgpa` may be left blank or omitted. You can download a template using **Download sample CSV**.
   2. Click **Preview CSV** to check for duplicate emails, duplicate register numbers, invalid values, unknown courses, or staff email collisions.
   3. Saving is **all or nothing**—fix any reported rows and preview again before confirming.
 
@@ -121,7 +122,7 @@ Super Admins can create, view, update, and delete everything in the portal acros
 - You cannot delete your own account or the last Super Admin.
 
 ### Students (`/admin/students`)
-- Create, search, and directly edit students (name, email, register number, course, batch year, CGPA, arrears, and active status). Old and new values are recorded in the activity log.
+- Create, search, and directly edit students (name, email, register number, course, batch year, optional CGPA, arrears, and active status). Old and new values are recorded in the activity log.
 - Changing a student's email ends their sessions, cancels old links, and sends a new activation link to the new address.
 - Deleting a student disables sign-in, frees **both** their email and register number for reuse, and keeps past applications and results intact.
 

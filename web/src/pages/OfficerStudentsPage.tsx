@@ -9,6 +9,7 @@ import {
 } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseStandalone } from '../lib/courses';
+import { formatCgpa } from '../lib/format';
 
 interface StudentRow {
   id: string;
@@ -18,7 +19,7 @@ interface StudentRow {
   departmentName: string;
   departmentStream: 'aided' | 'unaided';
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
   isActive: boolean;
   activatedAt: string | null;
@@ -43,7 +44,7 @@ interface CsvPreview {
     courseName: string;
     stream: 'aided' | 'unaided';
     batchYear: number;
-    cgpa: number;
+    cgpa: number | null;
     arrears: number;
   }>;
   errors: Array<{ rowNumber: number; field: string; message: string }>;
@@ -158,9 +159,10 @@ export function OfficerStudentsPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <p className="text-sm text-slate-muted">
                 Required columns:{' '}
-                <code>name, email, register_no, course_name, stream, batch_year, cgpa, arrears</code>{' '}
-                (where <code>stream</code> is <code>aided</code> or <code>unaided</code>). Up to
-                2,000 rows and 5 MB per file. Review the preview before anything is saved.
+                <code>name, email, register_no, course_name, stream, batch_year, arrears</code>{' '}
+                (<code>stream</code> is <code>aided</code> or <code>unaided</code>; optional{' '}
+                <code>cgpa</code> column may be blank or omitted). Up to 2,000 rows and 5 MB per
+                file. Review the preview before anything is saved.
               </p>
               <a
                 href="/sample_students.csv"
@@ -267,7 +269,7 @@ export function OfficerStudentsPage() {
                               {row.courseName} ({row.stream === 'aided' ? 'Aided' : 'Unaided'})
                             </td>
                             <td className="px-3 py-2 text-ink">{row.batchYear}</td>
-                            <td className="px-3 py-2 text-ink">{row.cgpa.toFixed(2)}</td>
+                            <td className="px-3 py-2 text-ink">{formatCgpa(row.cgpa)}</td>
                             <td className="px-3 py-2 text-ink">{row.arrears}</td>
                           </tr>
                         ))}
@@ -381,7 +383,7 @@ export function OfficerStudentsPage() {
                       · {s.batchYear}
                     </p>
                     <p className="text-sm text-ink">
-                      {s.cgpa.toFixed(2)} · {s.arrears} arr.
+                      {formatCgpa(s.cgpa)} · {s.arrears} arr.
                     </p>
                     <div className="md:flex md:justify-end">
                       {s.resumeFileId ? (

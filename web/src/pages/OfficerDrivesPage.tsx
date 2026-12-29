@@ -24,7 +24,6 @@ interface DriveSummary {
   packageDetails: string | null;
   driveDate: string;
   deadline: string;
-  minCgpa: number;
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   applicationCount: number;
@@ -70,7 +69,6 @@ export function OfficerDrivesPage() {
   const [description, setDescription] = useState('');
   const [driveDate, setDriveDate] = useState('2027-02-15');
   const [deadlineLocal, setDeadlineLocal] = useState('2027-02-05T17:00');
-  const [minCgpa, setMinCgpa] = useState('7.0');
   const [maxArrears, setMaxArrears] = useState('0');
   const [batchYearsText, setBatchYearsText] = useState('2026');
   const [selectedDeptIds, setSelectedDeptIds] = useState<number[]>([]);
@@ -133,7 +131,6 @@ export function OfficerDrivesPage() {
           description: description.trim() || null,
           driveDate,
           deadline: deadlineIso,
-          minCgpa: Number(minCgpa),
           maxArrears: maxArrears.trim() === '' ? null : Number(maxArrears),
           departmentIds: selectedDeptIds,
           batchYears: parsedBatches,
@@ -255,22 +252,6 @@ export function OfficerDrivesPage() {
                     required
                     value={deadlineLocal}
                     onChange={(e) => setDeadlineLocal(e.target.value)}
-                    className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="drive-cgpa" className="block text-sm font-semibold text-ink">
-                    Minimum CGPA
-                  </label>
-                  <input
-                    id="drive-cgpa"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="10"
-                    required
-                    value={minCgpa}
-                    onChange={(e) => setMinCgpa(e.target.value)}
                     className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
                   />
                 </div>

@@ -70,7 +70,6 @@ const createDriveSchema = z
     driveEmail: z.string().trim().email().max(254).nullable().optional(),
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'driveDate must be YYYY-MM-DD.'),
     deadline: z.string().datetime({ offset: true }),
-    minCgpa: z.number().min(0).max(10).default(0),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
     departmentIds: z.array(z.number().int().positive()).max(100).default([]),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).default([]),
@@ -87,7 +86,6 @@ const updateDriveSchema = z
     driveEmail: z.string().trim().email().max(254).nullable().optional(),
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     deadline: z.string().datetime({ offset: true }).optional(),
-    minCgpa: z.number().min(0).max(10).optional(),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
     departmentIds: z.array(z.number().int().positive()).max(100).optional(),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).optional(),
@@ -317,7 +315,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       package_details: string | null;
       drive_date: string;
       deadline: string;
-      min_cgpa: string;
       max_arrears: number | null;
       status: string;
       application_count: string;
@@ -331,7 +328,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.package_details,
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
-         d.min_cgpa::text AS min_cgpa,
          d.max_arrears,
          d.status::text AS status,
          (SELECT count(*)::text FROM applications a WHERE a.drive_id = d.id AND a.status <> 'withdrawn') AS application_count
@@ -354,7 +350,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           packageDetails: r.package_details,
           driveDate: r.drive_date,
           deadline: r.deadline,
-          minCgpa: Number(r.min_cgpa),
           maxArrears: r.max_arrears,
           status: r.status,
           applicationCount: Number(r.application_count),
@@ -379,7 +374,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       drive_email: string | null;
       drive_date: string;
       deadline: string;
-      min_cgpa: string;
       max_arrears: number | null;
       status: string;
     }>(
@@ -394,7 +388,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.drive_email,
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
-         d.min_cgpa::text AS min_cgpa,
          d.max_arrears,
          d.status::text AS status
        FROM drives d
@@ -443,7 +436,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          JOIN drive_batches b ON b.drive_id = dr.id AND b.batch_year = s.batch_year
          WHERE dr.id = $1
            AND dr.deleted_at IS NULL
-           AND s.cgpa >= dr.min_cgpa
            AND (dr.max_arrears IS NULL OR s.arrears <= dr.max_arrears)`,
         [driveId],
       ),
@@ -461,7 +453,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         driveEmail: d.drive_email,
         driveDate: d.drive_date,
         deadline: d.deadline,
-        minCgpa: Number(d.min_cgpa),
         maxArrears: d.max_arrears,
         status: d.status,
         matchingStudentCount: Number(matchRes.rows[0]!.count),
@@ -506,9 +497,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         const driveRes = await client.query<{ id: string }>(
           `INSERT INTO drives (
              company_id, title, description, location, package_details, drive_email,
-             drive_date, deadline, min_cgpa, max_arrears, status, created_by
+             drive_date, deadline, max_arrears, status, created_by
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'draft', $11)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10)
            RETURNING id::text AS id`,
           [
             input.companyId,
@@ -519,7 +510,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.driveEmail ?? null,
             input.driveDate,
             input.deadline,
-            input.minCgpa,
             input.maxArrears ?? null,
             req.auth!.user.id,
           ],
@@ -580,13 +570,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           drive_email: string | null;
           drive_date: string;
           deadline: string;
-          min_cgpa: string;
           max_arrears: number | null;
           status: string;
         }>(
           `SELECT title, description, location, package_details, drive_email,
                   drive_date::text AS drive_date, deadline::text AS deadline,
-                  min_cgpa::text AS min_cgpa, max_arrears, status::text AS status
+                  max_arrears, status::text AS status
            FROM drives
            WHERE id = $1`,
           [driveId],
@@ -599,7 +588,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         await client.query(
           `UPDATE drives
            SET title = $2, description = $3, location = $4, package_details = $5,
-               drive_email = $6, drive_date = $7, deadline = $8, min_cgpa = $9, max_arrears = $10
+               drive_email = $6, drive_date = $7, deadline = $8, max_arrears = $9
            WHERE id = $1`,
           [
             driveId,
@@ -610,7 +599,6 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.driveEmail !== undefined ? input.driveEmail : existing.drive_email,
             input.driveDate ?? existing.drive_date,
             input.deadline ?? existing.deadline,
-            input.minCgpa ?? Number(existing.min_cgpa),
             input.maxArrears !== undefined ? input.maxArrears : existing.max_arrears,
           ],
         );
@@ -1197,7 +1185,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       department_name: string;
       department_stream: 'aided' | 'unaided';
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       status: string;
       resume_file_id: string | null;
@@ -1238,7 +1226,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           departmentName: r.department_name,
           departmentStream: r.department_stream,
           batchYear: r.batch_year,
-          cgpa: Number(r.cgpa),
+          cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           status: r.status,
           resumeFileId: r.resume_file_id,
@@ -1299,7 +1287,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       department_name: string;
       department_stream: 'aided' | 'unaided';
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       is_active: boolean;
       activated_at: string | null;
@@ -1339,7 +1327,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           departmentName: r.department_name,
           departmentStream: r.department_stream,
           batchYear: r.batch_year,
-          cgpa: Number(r.cgpa),
+          cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           isActive: r.is_active,
           activatedAt: r.activated_at,

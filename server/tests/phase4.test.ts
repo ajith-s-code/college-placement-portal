@@ -166,7 +166,6 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
           title: 'Graduate Engineer',
           driveDate: '2027-02-20',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.cseId],
           batchYears: [2026],
@@ -430,7 +429,6 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
           title: 'Platform Engineer',
           driveDate: '2027-02-25',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.cseId],
           batchYears: [2026],
@@ -452,11 +450,11 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
     expect(addItRes.status).toBe(200);
     expect(addItRes.body.drive.notifiedStudents).toBe(1);
 
-    // Lower minCgpa & remove arrear limit -> ONLY sInelig (5.0 CGPA, 2 arrears) is notified
+    // Remove arrear limit -> ONLY sInelig (2 arrears) is notified
     const relaxRes = await off.agent
       .patch(`/api/officer/drives/${driveId}`)
       .set('X-CSRF-Token', off.csrf)
-      .send({ minCgpa: 5.0, maxArrears: null });
+      .send({ maxArrears: null });
     expect(relaxRes.status).toBe(200);
     expect(relaxRes.body.drive.notifiedStudents).toBe(1);
 
@@ -464,7 +462,7 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
     const repeatRes = await off.agent
       .patch(`/api/officer/drives/${driveId}`)
       .set('X-CSRF-Token', off.csrf)
-      .send({ minCgpa: 5.0, maxArrears: null });
+      .send({ maxArrears: null });
     expect(repeatRes.body.drive.notifiedStudents).toBe(0);
 
     // Total drive_published notifications = exactly 7 (1 per eligible student)
@@ -503,7 +501,6 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
           title: 'Analyst',
           driveDate: '2027-02-20',
           deadline: deadlineUtc,
-          minCgpa: 6.5,
           maxArrears: 1,
           departmentIds: [w.cseId],
           batchYears: [2026],

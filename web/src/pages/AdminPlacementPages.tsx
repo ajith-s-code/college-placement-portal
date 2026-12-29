@@ -28,7 +28,6 @@ interface DriveItem {
   packageDetails: string | null;
   driveDate: string;
   deadline: string;
-  minCgpa: number;
   maxArrears: number | null;
   status: string;
   applicationCount: number;
@@ -126,7 +125,6 @@ export function AdminDrivesPage() {
           driveDate: newDriveDate,
           deadline: new Date(newDeadline).toISOString(),
           location: newLocation.trim() || null,
-          minCgpa: 0,
           departmentIds: [],
           batchYears: [],
         }),

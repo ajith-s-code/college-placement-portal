@@ -96,7 +96,9 @@ const createStudentSchema = z
       .max(10)
       .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
         message: 'CGPA can have at most 2 decimal places.',
-      }),
+      })
+      .nullable()
+      .optional(),
     arrears: z.number().int().min(0).max(100).default(0),
   })
   .strict();
@@ -122,6 +124,7 @@ const updateStudentSchema = z
       .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
         message: 'CGPA can have at most 2 decimal places.',
       })
+      .nullable()
       .optional(),
     arrears: z.number().int().min(0).max(100).optional(),
     isActive: z.boolean().optional(),
@@ -859,7 +862,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       department_name: string;
       department_stream: 'aided' | 'unaided';
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       is_active: boolean;
       activated_at: string | null;
@@ -901,7 +904,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           departmentName: r.department_name,
           departmentStream: r.department_stream,
           batchYear: r.batch_year,
-          cgpa: Number(r.cgpa),
+          cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           isActive: r.is_active,
           activatedAt: r.activated_at,
@@ -939,10 +942,20 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         );
         const userId = userRes.rows[0]!.id;
 
+        const normalizedCgpa =
+          input.cgpa !== undefined && input.cgpa !== null
+            ? Number(input.cgpa.toFixed(2))
+            : null;
         await client.query(
           `INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears)
            VALUES ($1, $2, $3, $4, $5)`,
-          [userId, input.registerNo, input.batchYear, input.cgpa.toFixed(2), input.arrears],
+          [
+            userId,
+            input.registerNo,
+            input.batchYear,
+            normalizedCgpa !== null ? normalizedCgpa.toFixed(2) : null,
+            input.arrears,
+          ],
         );
 
         const token = await issueAuthToken(client, {
@@ -973,15 +986,15 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
             registerNo: input.registerNo,
             departmentId: input.departmentId,
             batchYear: input.batchYear,
-            cgpa: input.cgpa,
+            cgpa: normalizedCgpa,
             arrears: input.arrears,
           },
         });
 
-        return { id: userId };
+        return { id: userId, cgpa: normalizedCgpa };
       });
 
-      res.status(201).json({ student: { id: created.id, ...input } });
+      res.status(201).json({ student: { id: created.id, ...input, cgpa: created.cgpa } });
     } catch (err) {
       if (getPgErrorCode(err) === '23505') {
         throw new AppError(409, 'Email address or register number is already in use.');
@@ -1004,7 +1017,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           is_active: boolean;
           register_no: string;
           batch_year: number;
-          cgpa: string;
+          cgpa: string | null;
           arrears: number;
         }>(
           `SELECT
@@ -1046,8 +1059,13 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         const nextActive = input.isActive ?? existing.is_active;
         const nextReg = input.registerNo ?? existing.register_no;
         const nextBatch = input.batchYear ?? existing.batch_year;
-        const prevCgpa = Number(existing.cgpa);
-        const nextCgpa = input.cgpa !== undefined ? Number(input.cgpa.toFixed(2)) : prevCgpa;
+        const prevCgpa = existing.cgpa !== null ? Number(existing.cgpa) : null;
+        const nextCgpa =
+          input.cgpa !== undefined
+            ? input.cgpa !== null
+              ? Number(input.cgpa.toFixed(2))
+              : null
+            : prevCgpa;
         const nextArrears = input.arrears ?? existing.arrears;
 
         let revokedSessions = 0;
@@ -1105,7 +1123,13 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           `UPDATE student_profiles
            SET register_no = $2, batch_year = $3, cgpa = $4, arrears = $5
            WHERE user_id = $1`,
-          [studentId, nextReg, nextBatch, nextCgpa.toFixed(2), nextArrears],
+          [
+            studentId,
+            nextReg,
+            nextBatch,
+            nextCgpa !== null ? nextCgpa.toFixed(2) : null,
+            nextArrears,
+          ],
         );
 
         const changes: Record<string, { from: unknown; to: unknown }> = {};
@@ -1114,7 +1138,10 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         if (nextReg !== existing.register_no) changes.registerNo = { from: existing.register_no, to: nextReg };
         if (nextDept !== existing.department_id) changes.courseId = { from: existing.department_id, to: nextDept };
         if (nextBatch !== existing.batch_year) changes.batchYear = { from: existing.batch_year, to: nextBatch };
-        if (Math.abs(nextCgpa - prevCgpa) > 1e-6) changes.cgpa = { from: prevCgpa, to: nextCgpa };
+        const cgpaChanged =
+          (prevCgpa === null) !== (nextCgpa === null) ||
+          (prevCgpa !== null && nextCgpa !== null && Math.abs(nextCgpa - prevCgpa) > 1e-6);
+        if (cgpaChanged) changes.cgpa = { from: prevCgpa, to: nextCgpa };
         if (nextArrears !== existing.arrears) changes.arrears = { from: existing.arrears, to: nextArrears };
         if (nextActive !== existing.is_active) changes.isActive = { from: existing.is_active, to: nextActive };
 

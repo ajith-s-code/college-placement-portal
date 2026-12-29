@@ -17,7 +17,6 @@ interface DriveDetail {
   driveEmail: string | null;
   driveDate: string;
   deadline: string;
-  minCgpa: number;
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   isOpen: boolean;
@@ -254,7 +253,6 @@ export function StudentDriveDetailPage() {
                 <div>
                   <dt className="text-xs font-semibold text-slate-muted">Eligibility</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
-                    CGPA {drive.minCgpa.toFixed(2)}+ ·{' '}
                     {drive.maxArrears === null ? 'No arrear limit' : `Max ${drive.maxArrears} arrears`}
                   </dd>
                 </div>

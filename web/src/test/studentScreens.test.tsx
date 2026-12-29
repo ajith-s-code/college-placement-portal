@@ -90,7 +90,6 @@ describe('Student Phase 6 part 1 screens', () => {
             driveEmail: 'careers@zenith.example',
             driveDate: '2027-01-20',
             deadline: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
-            minCgpa: 7.0,
             maxArrears: 0,
             status: 'published',
             isOpen: true,
@@ -249,6 +248,7 @@ describe('Student Phase 6 part 1 screens', () => {
   it('StudentProfilePage hides arrears, shows inline resume link, updates name, and submits change/email requests', async () => {
     let resumeFileId: string | null = null;
     let displayName = 'Ananya Verma';
+    let cgpaValue: number | null = null;
     let changeReqSent = false;
     let emailReqSent = false;
 
@@ -265,7 +265,7 @@ describe('Student Phase 6 part 1 screens', () => {
             email: 'ananya@fake.edu',
             registerNo: '2026CSE101',
             batchYear: 2026,
-            cgpa: 8.9,
+            cgpa: cgpaValue,
             resumeFileId,
             department: { id: 1, name: 'B.Sc. Computer Science', stream: 'unaided' },
           },
@@ -293,7 +293,6 @@ describe('Student Phase 6 part 1 screens', () => {
                   requestedCourseName: null,
                   requestedCourseStream: null,
                   requestedBatchYear: null,
-                  requestedCgpa: null,
                   reason: null,
                   reviewNote: null,
                   reviewedAt: null,
@@ -318,8 +317,10 @@ describe('Student Phase 6 part 1 screens', () => {
         return jsonRes({ message: 'Confirmation link sent to new email.' });
       }
       if (url.endsWith('/api/student/profile') && init?.method === 'PATCH') {
-        displayName = 'Ananya V.';
-        return jsonRes({ profile: { id: '1', name: displayName } });
+        const body = JSON.parse(String(init.body ?? '{}')) as { name?: string; cgpa?: number | null };
+        displayName = body.name ?? displayName;
+        if (body.cgpa !== undefined) cgpaValue = body.cgpa;
+        return jsonRes({ profile: { id: '1', name: displayName, cgpa: cgpaValue } });
       }
       if (url.endsWith('/api/student/profile/resume') && init?.method === 'POST') {
         resumeFileId = 'new-resume-uuid';
@@ -337,14 +338,16 @@ describe('Student Phase 6 part 1 screens', () => {
     );
 
     expect(await screen.findByText('2026CSE101')).toBeInTheDocument();
-    expect(screen.getByText('8.90')).toBeInTheDocument();
+    expect(screen.getByText('Not provided')).toBeInTheDocument();
     expect(screen.getByText('B.Sc. Computer Science (Unaided)')).toBeInTheDocument();
     // Arrears must NOT be shown on student profile
     expect(screen.queryByText(/arrears/i)).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'Ananya V.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
-    expect(await screen.findByText('Name updated.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/cgpa \(optional\)/i), { target: { value: '8.90' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    expect(await screen.findByText('Profile updated.')).toBeInTheDocument();
+    expect(await screen.findByText('8.90')).toBeInTheDocument();
 
     const pdf = new File(['%PDF-1.4\n'], 'resume.pdf', { type: 'application/pdf' });
     fireEvent.change(screen.getByLabelText(/upload resume/i), { target: { files: [pdf] } });

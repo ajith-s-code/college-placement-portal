@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 014 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 015 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -61,12 +61,13 @@ describe('migrations', () => {
       '012_department_name_and_staff_soft_delete.sql',
       '013_profile_and_email_change_requests.sql',
       '014_soft_deletes_and_immutable_audit.sql',
+      '015_optional_cgpa_and_remove_drive_min_cgpa.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(14);
+    expect(second.skipped).toHaveLength(15);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -120,7 +121,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(14);
+    expect(result.applied).toHaveLength(15);
   });
 
   it('enforces append-only audit_log and (lower(course name), stream) uniqueness on active departments', async () => {
@@ -480,7 +481,7 @@ describe('schema constraints, views, and triggers', () => {
       )
     ).rows[0]!.id;
 
-    const mkStudent = async (reg: string, deptId: number, batch: number, cgpa: number, arrears: number) => {
+    const mkStudent = async (reg: string, deptId: number, batch: number, cgpa: number | null, arrears: number) => {
       const uid = (
         await db.query<{ id: string }>(
           `INSERT INTO users (name, email, password_hash, role, department_id, activated_at)
@@ -499,6 +500,7 @@ describe('schema constraints, views, and triggers', () => {
 
     const eligibleId = await mkStudent('S_OK', cse, 2026, 8.2, 0);
     const lowCgpaId = await mkStudent('S_LOW', cse, 2026, 6.5, 0);
+    const nullCgpaId = await mkStudent('S_NULL', cse, 2026, null, 0);
     const arrearId = await mkStudent('S_ARR', cse, 2026, 8.5, 1);
     const wrongDeptId = await mkStudent('S_DEPT', mech, 2026, 9.0, 0);
     const wrongBatchId = await mkStudent('S_BATCH', cse, 2027, 9.0, 0);
@@ -509,6 +511,7 @@ describe('schema constraints, views, and triggers', () => {
       )
     ).rows[0]!.id;
 
+    // Even if a legacy row has min_cgpa = 7.0, eligible_drives ignores CGPA completely
     const driveId = (
       await db.query<{ id: string }>(
         `INSERT INTO drives (
@@ -526,15 +529,17 @@ describe('schema constraints, views, and triggers', () => {
     ]);
     await db.query('INSERT INTO drive_batches (drive_id, batch_year) VALUES ($1, 2026)', [driveId]);
 
-    // eligible_drives returns only S_OK
+    // eligible_drives includes S_OK, S_LOW, and S_NULL (CGPA is never used to filter)
     const elig = await db.query<{ student_id: string }>(
       'SELECT student_id::text AS student_id FROM eligible_drives WHERE drive_id = $1',
       [driveId],
     );
-    expect(elig.rows.map((r) => r.student_id)).toEqual([eligibleId]);
+    expect(new Set(elig.rows.map((r) => r.student_id))).toEqual(
+      new Set([eligibleId, lowCgpaId, nullCgpaId]),
+    );
 
-    // Ineligible students fail INSERT trigger
-    for (const badId of [lowCgpaId, arrearId, wrongDeptId, wrongBatchId]) {
+    // Ineligible students (arrears / wrong dept / wrong batch) still fail INSERT trigger
+    for (const badId of [arrearId, wrongDeptId, wrongBatchId]) {
       await expect(
         db.query('INSERT INTO applications (drive_id, student_id) VALUES ($1, $2)', [
           driveId,

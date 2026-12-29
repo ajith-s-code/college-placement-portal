@@ -20,12 +20,25 @@ export interface StudentRouterDeps {
   authTokenExpiryHours: number;
 }
 
-// Strict schema: rejects any attempt to modify department, batch, CGPA, arrears, register_no, email, or role directly.
+// Strict schema: rejects any attempt to modify department, batch, arrears, register_no, email, or role directly.
+// Students may update their own name and optional CGPA directly without coordinator approval.
 const updateProfileSchema = z
   .object({
-    name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(120),
+    name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(120).optional(),
+    cgpa: z
+      .number()
+      .min(0, 'CGPA must be between 0 and 10.')
+      .max(10, 'CGPA must be between 0 and 10.')
+      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
+        message: 'CGPA can have at most 2 decimal places.',
+      })
+      .nullable()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.name !== undefined || v.cgpa !== undefined, {
+    message: 'Provide a name or CGPA to update.',
+  });
 
 const createChangeRequestSchema = z
   .object({
@@ -39,14 +52,6 @@ const createChangeRequestSchema = z
       .optional(),
     requestedDepartmentId: z.number().int().positive().optional(),
     requestedBatchYear: z.number().int().min(2000).max(2100).optional(),
-    requestedCgpa: z
-      .number()
-      .min(0, 'CGPA must be between 0 and 10.')
-      .max(10, 'CGPA must be between 0 and 10.')
-      .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, {
-        message: 'CGPA can have at most 2 decimal places.',
-      })
-      .optional(),
     reason: z.string().trim().max(500).optional(),
   })
   .strict()
@@ -54,8 +59,7 @@ const createChangeRequestSchema = z
     (v) =>
       v.requestedRegisterNo !== undefined ||
       v.requestedDepartmentId !== undefined ||
-      v.requestedBatchYear !== undefined ||
-      v.requestedCgpa !== undefined,
+      v.requestedBatchYear !== undefined,
     { message: 'Enter at least one change to request.' },
   );
 
@@ -82,7 +86,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       email: string;
       register_no: string;
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       resume_file_id: string | null;
       department_id: number;
@@ -121,7 +125,7 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         email: p.email,
         registerNo: p.register_no,
         batchYear: p.batch_year,
-        cgpa: Number(p.cgpa),
+        cgpa: p.cgpa !== null ? Number(p.cgpa) : null,
         arrears: p.arrears,
         resumeFileId: p.resume_file_id,
         department: {
@@ -139,19 +143,62 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
     const input = updateProfileSchema.parse(req.body);
 
     const updated = await deps.db.withTransaction(async (client) => {
-      const result = await client.query<{ id: string; name: string }>(
-        'UPDATE users SET name = $2 WHERE id = $1 RETURNING id::text AS id, name',
-        [userId, input.name],
+      const currentRes = await client.query<{ name: string; cgpa: string | null }>(
+        `SELECT u.name, sp.cgpa::text AS cgpa
+         FROM users u
+         JOIN student_profiles sp ON sp.user_id = u.id
+         WHERE u.id = $1
+         FOR UPDATE`,
+        [userId],
       );
+      const current = currentRes.rows[0];
+      if (!current) {
+        throw new AppError(404, 'Student profile not found.');
+      }
+
+      const nextName = input.name ?? current.name;
+      const prevCgpa = current.cgpa !== null ? Number(current.cgpa) : null;
+      const nextCgpa =
+        input.cgpa !== undefined
+          ? input.cgpa !== null
+            ? Number(input.cgpa.toFixed(2))
+            : null
+          : prevCgpa;
+
+      const fields: string[] = [];
+      const changes: Record<string, { from: unknown; to: unknown }> = {};
+
+      if (input.name !== undefined) {
+        await client.query('UPDATE users SET name = $2 WHERE id = $1', [userId, nextName]);
+        fields.push('name');
+        if (nextName !== current.name) {
+          changes.name = { from: current.name, to: nextName };
+        }
+      }
+
+      if (input.cgpa !== undefined) {
+        await client.query('UPDATE student_profiles SET cgpa = $2 WHERE user_id = $1', [
+          userId,
+          nextCgpa !== null ? nextCgpa.toFixed(2) : null,
+        ]);
+        fields.push('cgpa');
+        const cgpaChanged =
+          (prevCgpa === null) !== (nextCgpa === null) ||
+          (prevCgpa !== null && nextCgpa !== null && Math.abs(nextCgpa - prevCgpa) > 1e-6);
+        if (cgpaChanged) {
+          changes.cgpa = { from: prevCgpa, to: nextCgpa };
+        }
+      }
+
       await writeAuditLog(client, {
         actorId: userId,
         action: 'student.profile_updated',
-        details: { fields: ['name'] },
+        details: { fields, changes },
       });
-      return result.rows[0]!;
+      return { id: userId, name: nextName, cgpa: nextCgpa };
     });
 
-    res.status(200).json({ profile: { id: updated.id, name: updated.name } });
+    res.status(200).json({ profile: updated });
   });
 
   // Course list (without internal codes) so students can request a course change.
@@ -252,9 +299,8 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           department_id: number;
           register_no: string;
           batch_year: number;
-          cgpa: string;
         }>(
-          `SELECT u.department_id, sp.register_no, sp.batch_year, sp.cgpa::text AS cgpa
+          `SELECT u.department_id, sp.register_no, sp.batch_year
            FROM users u
            JOIN student_profiles sp ON sp.user_id = u.id
            WHERE u.id = $1`,
@@ -277,17 +323,11 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           input.requestedBatchYear !== undefined && input.requestedBatchYear !== current.batch_year
             ? input.requestedBatchYear
             : null;
-        const requestedCgpa =
-          input.requestedCgpa !== undefined &&
-          Math.abs(input.requestedCgpa - Number(current.cgpa)) > 1e-6
-            ? Number(input.requestedCgpa.toFixed(2))
-            : null;
 
         if (
           requestedRegisterNo === null &&
           requestedDepartmentId === null &&
-          requestedBatchYear === null &&
-          requestedCgpa === null
+          requestedBatchYear === null
         ) {
           throw new AppError(400, 'Please enter a value different from your current record.');
         }
@@ -316,9 +356,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           `INSERT INTO profile_change_requests (
              student_id, current_department_id,
              requested_register_no, requested_department_id,
-             requested_batch_year, requested_cgpa, reason
+             requested_batch_year, reason
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           VALUES ($1, $2, $3, $4, $5, $6)
            RETURNING id::text AS id, status::text AS status, created_at::text AS created_at`,
           [
             userId,
@@ -326,7 +366,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
             requestedRegisterNo,
             requestedDepartmentId,
             requestedBatchYear,
-            requestedCgpa,
             input.reason?.trim() || null,
           ],
         );
@@ -339,7 +378,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
             requestedRegisterNo,
             requestedDepartmentId,
             requestedBatchYear,
-            requestedCgpa,
           },
         });
 
@@ -529,7 +567,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       package_details: string | null;
       drive_date: string;
       deadline: string;
-      min_cgpa: string;
       max_arrears: number | null;
       application_id: string | null;
       application_status: string | null;
@@ -543,7 +580,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.package_details,
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
-         d.min_cgpa::text AS min_cgpa,
          d.max_arrears,
          a.id::text AS application_id,
          a.status::text AS application_status,
@@ -568,7 +604,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           packageDetails: r.package_details,
           driveDate: r.drive_date,
           deadline: r.deadline,
-          minCgpa: Number(r.min_cgpa),
           maxArrears: r.max_arrears,
           roundCount: Number(r.round_count),
           applicationId: r.application_id,
@@ -606,7 +641,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       drive_email: string | null;
       drive_date: string;
       deadline: string;
-      min_cgpa: string;
       max_arrears: number | null;
       status: string;
       company_name: string;
@@ -624,7 +658,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.drive_email,
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
-         d.min_cgpa::text AS min_cgpa,
          d.max_arrears,
          d.status::text AS status,
          c.name AS company_name,
@@ -688,7 +721,6 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         driveEmail: drive.drive_email,
         driveDate: drive.drive_date,
         deadline: drive.deadline,
-        minCgpa: Number(drive.min_cgpa),
         maxArrears: drive.max_arrears,
         status: drive.status,
         isOpen: drive.is_open,

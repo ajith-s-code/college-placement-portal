@@ -24,7 +24,6 @@ interface OpenDrive {
   packageDetails: string | null;
   driveDate: string;
   deadline: string;
-  minCgpa: number;
   maxArrears: number | null;
   roundCount: number;
   applicationId: string | null;
@@ -186,7 +185,7 @@ export function StudentHomePage() {
             {openDrives.length === 0 ? (
               <EmptyState
                 title="No open drives right now"
-                description="There are currently no published drives open for your department, batch, CGPA, and arrears. Check back later or review your applications below."
+                description="There are currently no published drives open for your course, batch, and arrears. Check back later or review your applications below."
               />
             ) : (
               <div className="border border-ink bg-paper">

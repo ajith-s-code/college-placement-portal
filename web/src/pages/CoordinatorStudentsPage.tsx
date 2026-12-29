@@ -49,14 +49,12 @@ interface ProfileChangeRequestRow {
   studentName: string;
   currentRegisterNo: string;
   currentBatchYear: number;
-  currentCgpa: number;
   currentCourseName: string;
   currentCourseStream: 'aided' | 'unaided';
   requestedRegisterNo: string | null;
   requestedCourseName: string | null;
   requestedCourseStream: 'aided' | 'unaided' | null;
   requestedBatchYear: number | null;
-  requestedCgpa: number | null;
   reason: string | null;
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
@@ -259,12 +257,6 @@ export function CoordinatorStudentsPage() {
                       <li>
                         Batch year: <strong>{reqItem.currentBatchYear}</strong> →{' '}
                         <strong>{reqItem.requestedBatchYear}</strong>
-                      </li>
-                    )}
-                    {reqItem.requestedCgpa !== null && (
-                      <li>
-                        CGPA: <strong>{reqItem.currentCgpa.toFixed(2)}</strong> →{' '}
-                        <strong>{reqItem.requestedCgpa.toFixed(2)}</strong>
                       </li>
                     )}
                   </ul>

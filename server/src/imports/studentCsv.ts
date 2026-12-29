@@ -10,7 +10,6 @@ const REQUIRED_HEADERS = [
   'course_name',
   'stream',
   'batch_year',
-  'cgpa',
   'arrears',
 ] as const;
 
@@ -23,7 +22,7 @@ export interface ParsedStudentRow {
   stream: 'aided' | 'unaided';
   departmentId: number;
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
 }
 
@@ -69,10 +68,19 @@ const rowSchema = z.object({
     .int('Batch year must be a whole number.')
     .min(2000, 'Batch year must be between 2000 and 2100.')
     .max(2100, 'Batch year must be between 2000 and 2100.'),
-  cgpa: z.coerce
-    .number()
-    .min(0, 'CGPA must be between 0 and 10.')
-    .max(10, 'CGPA must be between 0 and 10.'),
+  cgpa: z
+    .union([z.string(), z.number(), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v === null) return null;
+      const trimmed = String(v).trim();
+      if (trimmed === '') return null;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? num : Number.NaN;
+    })
+    .refine((v) => v === null || (Number.isFinite(v) && v >= 0 && v <= 10), {
+      message: 'CGPA must be between 0 and 10.',
+    }),
   arrears: z.coerce
     .number()
     .int('Arrears must be a whole number.')
@@ -232,7 +240,7 @@ export async function validateStudentCsv(
     const row = parsed.data;
     const rowErrorsStart = errors.length;
 
-    if (!hasMaxTwoDecimals(row.cgpa)) {
+    if (row.cgpa !== null && !hasMaxTwoDecimals(row.cgpa)) {
       errors.push({
         rowNumber,
         field: 'cgpa',
@@ -304,7 +312,7 @@ export async function validateStudentCsv(
         stream: matchedDept.stream,
         departmentId: matchedDept.id,
         batchYear: row.batch_year,
-        cgpa: Number(row.cgpa.toFixed(2)),
+        cgpa: row.cgpa !== null ? Number(row.cgpa.toFixed(2)) : null,
         arrears: row.arrears,
       });
     }

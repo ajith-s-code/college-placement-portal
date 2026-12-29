@@ -208,7 +208,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       email: string;
       register_no: string;
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       application_status: string | null;
     }>(
@@ -241,7 +241,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           email: r.email,
           registerNo: r.register_no,
           batchYear: r.batch_year,
-          cgpa: Number(r.cgpa),
+          cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           applicationStatus: r.application_status,
         })),
@@ -272,7 +272,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       email: string;
       register_no: string;
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
       status: string;
       applied_at: string;
@@ -306,7 +306,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           email: r.email,
           registerNo: r.register_no,
           batchYear: r.batch_year,
-          cgpa: Number(r.cgpa),
+          cgpa: r.cgpa !== null ? Number(r.cgpa) : null,
           arrears: r.arrears,
           status: r.status,
           appliedAt: r.applied_at,
@@ -512,7 +512,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       department_id: number;
       register_no: string;
       batch_year: number;
-      cgpa: string;
+      cgpa: string | null;
       arrears: number;
     }>(
       `SELECT
@@ -541,7 +541,7 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
         email: student.email,
         registerNo: student.register_no,
         batchYear: student.batch_year,
-        cgpa: Number(student.cgpa),
+        cgpa: student.cgpa !== null ? Number(student.cgpa) : null,
         arrears: student.arrears,
       },
     });
@@ -569,14 +569,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
       student_name: string;
       current_register_no: string;
       current_batch_year: number;
-      current_cgpa: string;
       current_course_name: string;
       current_course_stream: 'aided' | 'unaided';
       requested_register_no: string | null;
       requested_course_name: string | null;
       requested_course_stream: 'aided' | 'unaided' | null;
       requested_batch_year: number | null;
-      requested_cgpa: string | null;
       reason: string | null;
       status: 'pending' | 'approved' | 'rejected';
       review_note: string | null;
@@ -589,14 +587,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
          u.name AS student_name,
          sp.register_no AS current_register_no,
          sp.batch_year AS current_batch_year,
-         sp.cgpa::text AS current_cgpa,
          cd.name AS current_course_name,
          cd.stream::text AS current_course_stream,
          r.requested_register_no,
          rd.name AS requested_course_name,
          rd.stream::text AS requested_course_stream,
          r.requested_batch_year,
-         r.requested_cgpa::text AS requested_cgpa,
          r.reason,
          r.status::text AS status,
          r.review_note,
@@ -620,14 +616,12 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
         studentName: r.student_name,
         currentRegisterNo: r.current_register_no,
         currentBatchYear: r.current_batch_year,
-        currentCgpa: Number(r.current_cgpa),
         currentCourseName: r.current_course_name,
         currentCourseStream: r.current_course_stream,
         requestedRegisterNo: r.requested_register_no,
         requestedCourseName: r.requested_course_name,
         requestedCourseStream: r.requested_course_stream,
         requestedBatchYear: r.requested_batch_year,
-        requestedCgpa: r.requested_cgpa !== null ? Number(r.requested_cgpa) : null,
         reason: r.reason,
         status: r.status,
         reviewNote: r.review_note,
@@ -652,7 +646,6 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           requested_register_no: string | null;
           requested_department_id: number | null;
           requested_batch_year: number | null;
-          requested_cgpa: string | null;
           status: string;
         }>(
           `SELECT
@@ -663,7 +656,6 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
              r.requested_register_no,
              r.requested_department_id,
              r.requested_batch_year,
-             r.requested_cgpa::text AS requested_cgpa,
              r.status::text AS status
            FROM profile_change_requests r
            JOIN users u ON u.id = r.student_id
@@ -703,24 +695,14 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
           ]);
         }
 
-        if (
-          row.requested_register_no !== null ||
-          row.requested_batch_year !== null ||
-          row.requested_cgpa !== null
-        ) {
+        if (row.requested_register_no !== null || row.requested_batch_year !== null) {
           await client.query(
             `UPDATE student_profiles
              SET
                register_no = COALESCE($2, register_no),
-               batch_year = COALESCE($3, batch_year),
-               cgpa = COALESCE($4, cgpa)
+               batch_year = COALESCE($3, batch_year)
              WHERE user_id = $1`,
-            [
-              row.student_id,
-              row.requested_register_no,
-              row.requested_batch_year,
-              row.requested_cgpa,
-            ],
+            [row.student_id, row.requested_register_no, row.requested_batch_year],
           );
         }
 
@@ -748,7 +730,6 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
             requestedRegisterNo: row.requested_register_no,
             requestedDepartmentId: row.requested_department_id,
             requestedBatchYear: row.requested_batch_year,
-            requestedCgpa: row.requested_cgpa !== null ? Number(row.requested_cgpa) : null,
           },
         });
       });

@@ -5,6 +5,7 @@ import { AppShell } from '../components/AppShell';
 import { EmptyState, ErrorBanner, LoadingBoard } from '../components/FeedbackStates';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
+import { formatCgpa } from '../lib/format';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
 type DetailTab = 'not-registered' | 'registered' | 'results';
@@ -28,7 +29,7 @@ interface NotRegisteredStudent {
   email: string;
   registerNo: string;
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
   applicationStatus: string | null;
 }
@@ -40,7 +41,7 @@ interface RegisteredStudent {
   email: string;
   registerNo: string;
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
   status: BoardStatus;
   appliedAt: string;
@@ -231,7 +232,7 @@ export function CoordinatorDriveDetailPage() {
                           </p>
                         </div>
                         <p className="shrink-0 text-sm font-semibold text-ink">
-                          Batch {student.batchYear} · CGPA {student.cgpa.toFixed(2)} ·{' '}
+                          Batch {student.batchYear} · CGPA {formatCgpa(student.cgpa)} ·{' '}
                           {student.arrears} {student.arrears === 1 ? 'arrear' : 'arrears'}
                         </p>
                       </li>
@@ -266,7 +267,7 @@ export function CoordinatorDriveDetailPage() {
                             {student.registerNo} · {student.email}
                           </p>
                           <p className="text-xs text-slate-muted">
-                            Batch {student.batchYear} · CGPA {student.cgpa.toFixed(2)} ·{' '}
+                            Batch {student.batchYear} · CGPA {formatCgpa(student.cgpa)} ·{' '}
                             {student.arrears} {student.arrears === 1 ? 'arrear' : 'arrears'} ·
                             Applied {formatDateTime(student.appliedAt)}
                           </p>

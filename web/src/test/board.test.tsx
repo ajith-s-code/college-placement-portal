@@ -150,7 +150,6 @@ describe('StudentHomePage departure board', () => {
                 packageDetails: '8.5 LPA',
                 driveDate: '2027-01-20',
                 deadline: future2d,
-                minCgpa: 7.0,
                 maxArrears: 0,
                 roundCount: 3,
                 applicationId: appStatus ? '101' : null,

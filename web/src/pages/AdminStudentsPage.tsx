@@ -9,6 +9,7 @@ import {
 } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseInGroup, formatCourseStandalone } from '../lib/courses';
+import { formatCgpa } from '../lib/format';
 import { formatDateTime } from '../lib/time';
 
 interface DepartmentOption {
@@ -26,7 +27,7 @@ interface AdminStudentRow {
   departmentName: string;
   departmentStream: 'aided' | 'unaided';
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
   isActive: boolean;
   activatedAt: string | null;
@@ -57,7 +58,7 @@ export function AdminStudentsPage() {
   const [newRegNo, setNewRegNo] = useState('');
   const [newDeptId, setNewDeptId] = useState('');
   const [newBatch, setNewBatch] = useState('2026');
-  const [newCgpa, setNewCgpa] = useState('7.50');
+  const [newCgpa, setNewCgpa] = useState('');
   const [newArrears, setNewArrears] = useState('0');
 
   // Edit state
@@ -126,7 +127,7 @@ export function AdminStudentsPage() {
           registerNo: newRegNo.trim().toUpperCase(),
           departmentId: Number(newDeptId),
           batchYear: Number(newBatch),
-          cgpa: Number(newCgpa),
+          cgpa: newCgpa.trim() === '' ? null : Number(newCgpa),
           arrears: Number(newArrears),
         }),
       });
@@ -134,7 +135,7 @@ export function AdminStudentsPage() {
       setNewEmail('');
       setNewRegNo('');
       setNewDeptId('');
-      setNewCgpa('7.50');
+      setNewCgpa('');
       setNewArrears('0');
       await loadStudents(false);
       setSuccess('Student added and activation link queued.');
@@ -159,7 +160,7 @@ export function AdminStudentsPage() {
           registerNo: editRegNo.trim().toUpperCase(),
           departmentId: Number(editDeptId),
           batchYear: Number(editBatch),
-          cgpa: Number(editCgpa),
+          cgpa: editCgpa.trim() === '' ? null : Number(editCgpa),
           arrears: Number(editArrears),
           isActive: editActive,
         }),
@@ -294,13 +295,13 @@ export function AdminStudentsPage() {
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-sm font-semibold text-ink">CGPA</span>
+              <span className="text-sm font-semibold text-ink">CGPA (optional)</span>
               <input
                 type="number"
-                required
                 min={0}
                 max={10}
                 step="0.01"
+                placeholder="Not provided"
                 value={newCgpa}
                 onChange={(e) => setNewCgpa(e.target.value)}
                 className="min-h-[42px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
@@ -452,12 +453,13 @@ export function AdminStudentsPage() {
                               />
                             </label>
                             <label className="block space-y-1">
-                              <span className="text-xs font-semibold text-ink">CGPA</span>
+                              <span className="text-xs font-semibold text-ink">CGPA (optional)</span>
                               <input
                                 type="number"
                                 step="0.01"
                                 min={0}
                                 max={10}
+                                placeholder="Not provided"
                                 value={editCgpa}
                                 onChange={(e) => setEditCgpa(e.target.value)}
                                 className="min-h-[40px] w-full rounded-[2px] border border-ink bg-paper px-2.5 text-sm text-ink"
@@ -530,7 +532,7 @@ export function AdminStudentsPage() {
                                 name: row.departmentName,
                                 stream: row.departmentStream,
                               })}{' '}
-                              · Batch {row.batchYear} · CGPA {row.cgpa.toFixed(2)} · {row.arrears}{' '}
+                              · Batch {row.batchYear} · CGPA {formatCgpa(row.cgpa)} · {row.arrears}{' '}
                               {row.arrears === 1 ? 'arrear' : 'arrears'}
                             </p>
                             {row.lastLoginAt && (
@@ -562,7 +564,7 @@ export function AdminStudentsPage() {
                                 setEditRegNo(row.registerNo);
                                 setEditDeptId(String(row.departmentId));
                                 setEditBatch(String(row.batchYear));
-                                setEditCgpa(row.cgpa.toFixed(2));
+                                setEditCgpa(row.cgpa !== null ? row.cgpa.toFixed(2) : '');
                                 setEditArrears(String(row.arrears));
                                 setEditActive(row.isActive);
                               }}

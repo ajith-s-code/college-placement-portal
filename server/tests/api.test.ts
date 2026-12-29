@@ -413,7 +413,6 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
         packageDetails: '9 LPA',
         driveDate: '2027-02-15',
         deadline: futureDeadline,
-        minCgpa: 7.0,
         maxArrears: 0,
         departmentIds: [],
         batchYears: [],
@@ -603,7 +602,7 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
       );
     }
 
-    // 1. Validate the downloadable sample CSV file itself against all 25 courses
+    // 1. Validate the downloadable sample CSV file itself against all 25 courses (includes blank CGPA)
     const sampleCsvPath = resolve(process.cwd(), '..', 'web', 'public', 'sample_students.csv');
     const sampleCsv = await readFile(sampleCsvPath);
     const samplePreview = await off.agent
@@ -614,6 +613,26 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
     expect(samplePreview.body.canConfirm).toBe(true);
     expect(samplePreview.body.errorCount).toBe(0);
     expect(samplePreview.body.validCount).toBe(4);
+    expect(
+      samplePreview.body.validRows.some((r: { cgpa: number | null }) => r.cgpa === null),
+    ).toBe(true);
+
+    // 1b. Also accept CSV with the cgpa column completely omitted
+    const noCgpaCsv = Buffer.from(
+      [
+        'name,email,register_no,course_name,stream,batch_year,arrears',
+        'No CGPA Student,nocgpa@student-fake.edu,2027NOCGPA1,B.Sc. Computer Science,unaided,2027,0',
+      ].join('\n'),
+      'utf8',
+    );
+    const noCgpaPreview = await off.agent
+      .post('/api/officer/students/import/preview')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', noCgpaCsv, { filename: 'no_cgpa.csv', contentType: 'text/csv' });
+    expect(noCgpaPreview.status).toBe(200);
+    expect(noCgpaPreview.body.errors).toEqual([]);
+    expect(noCgpaPreview.body.canConfirm).toBe(true);
+    expect(noCgpaPreview.body.validRows[0].cgpa).toBeNull();
 
     // 2. Generate 300 fake students across all 25 UG courses (including both CS streams)
     const lines = ['name,email,register_no,course_name,stream,batch_year,cgpa,arrears'];
@@ -695,9 +714,8 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
     const stuCse1 = await w.login('ananya@fake.edu'); // 8.8, 0 arrears (eligible)
     const stuCse2 = await w.login('rohan@fake.edu');  // 6.2, 1 arrear (ineligible)
 
-    // Student cannot edit CGPA, arrears, batch, or department
+    // Student cannot edit arrears, batch, or department directly
     for (const payload of [
-      { cgpa: 10 },
       { arrears: 0 },
       { batchYear: 2027 },
       { departmentId: w.itId },
@@ -708,6 +726,21 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
         .send(payload);
       expect(bad.status).toBe(400);
     }
+
+    // Student CAN edit CGPA directly (set value and clear to null) without approval
+    const setCgpa = await stuCse2.agent
+      .patch('/api/student/profile')
+      .set('X-CSRF-Token', stuCse2.csrf)
+      .send({ cgpa: 7.55 });
+    expect(setCgpa.status).toBe(200);
+    expect(setCgpa.body.profile.cgpa).toBe(7.55);
+
+    const clearCgpa = await stuCse2.agent
+      .patch('/api/student/profile')
+      .set('X-CSRF-Token', stuCse2.csrf)
+      .send({ cgpa: null });
+    expect(clearCgpa.status).toBe(200);
+    expect(clearCgpa.body.profile.cgpa).toBeNull();
 
     // Create shared CSE+IT drive and an IT-only drive
     const compId = (
@@ -729,7 +762,6 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
           title: 'Shared Drive',
           driveDate: '2027-02-20',
           deadline: laterDeadline,
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.cseId, w.itId],
           batchYears: [2026],
@@ -746,7 +778,6 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
           title: 'IT Only Drive',
           driveDate: '2027-02-18',
           deadline: soonDeadline,
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.itId],
           batchYears: [2026],
@@ -1013,7 +1044,6 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
           title: 'CSE Drive',
           driveDate: '2027-03-01',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.cseId],
           batchYears: [2026],
@@ -1057,7 +1087,17 @@ describe('Profile change requests, email confirmation, and inline PDF resume lin
       .send({ requestedRegisterNo: '2026CSE002' });
     expect(dupRegRes.status).toBe(409);
 
-    // Valid request for register number, course, batch year, and CGPA
+    // CGPA is no longer submitted through coordinator change requests
+    expect(
+      (
+        await stuCse1.agent
+          .post('/api/student/profile/change-requests')
+          .set('X-CSRF-Token', stuCse1.csrf)
+          .send({ requestedCgpa: 9.25 })
+      ).status,
+    ).toBe(400);
+
+    // Valid request for register number, course, and batch year
     const createReq = await stuCse1.agent
       .post('/api/student/profile/change-requests')
       .set('X-CSRF-Token', stuCse1.csrf)
@@ -1065,7 +1105,6 @@ describe('Profile change requests, email confirmation, and inline PDF resume lin
         requestedRegisterNo: '2026CSE999',
         requestedDepartmentId: w.itId,
         requestedBatchYear: 2027,
-        requestedCgpa: 9.25,
         reason: 'University correction memo',
       });
     expect(createReq.status).toBe(201);
@@ -1077,7 +1116,7 @@ describe('Profile change requests, email confirmation, and inline PDF resume lin
         await stuCse1.agent
           .post('/api/student/profile/change-requests')
           .set('X-CSRF-Token', stuCse1.csrf)
-          .send({ requestedCgpa: 9.0 })
+          .send({ requestedBatchYear: 2028 })
       ).status,
     ).toBe(409);
 
@@ -1121,12 +1160,12 @@ describe('Profile change requests, email confirmation, and inline PDF resume lin
       .send({ note: 'Verified' });
     expect(approveRes.status).toBe(200);
 
-    // New values now apply
+    // New values now apply (CGPA remains unchanged unless student or Super Admin edits it directly)
     const afterApprove = await stuCse1.agent.get('/api/student/profile');
     expect(afterApprove.body.profile.registerNo).toBe('2026CSE999');
     expect(afterApprove.body.profile.department.id).toBe(w.itId);
     expect(afterApprove.body.profile.batchYear).toBe(2027);
-    expect(afterApprove.body.profile.cgpa).toBe(9.25);
+    expect(afterApprove.body.profile.cgpa).toBe(8.8);
 
     // Re-approving already reviewed request -> 403 (student moved to IT) or 409
     expect(
@@ -1262,7 +1301,6 @@ describe('Super Admin manages everything with safe soft-deletes and audit trail'
           title: 'Analyst Role',
           driveDate: '2027-03-10',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-          minCgpa: 7.0,
           maxArrears: 0,
           departmentIds: [w.cseId],
           batchYears: [2026],

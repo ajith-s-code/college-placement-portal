@@ -6,6 +6,7 @@ import { AppShell } from '../components/AppShell';
 import { ErrorBanner, LoadingBoard, SuccessBanner } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseInGroup, formatCourseStandalone } from '../lib/courses';
+import { formatCgpa } from '../lib/format';
 import { formatDateTime } from '../lib/time';
 
 interface StudentProfile {
@@ -14,7 +15,7 @@ interface StudentProfile {
   email: string;
   registerNo: string;
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   resumeFileId: string | null;
   department: {
     id: number;
@@ -39,7 +40,6 @@ interface ChangeRequestItem {
   requestedCourseName: string | null;
   requestedCourseStream: 'aided' | 'unaided' | null;
   requestedBatchYear: number | null;
-  requestedCgpa: number | null;
   reason: string | null;
   reviewNote: string | null;
   reviewedAt: string | null;
@@ -64,13 +64,13 @@ export function StudentProfilePage() {
   } | null>(null);
 
   const [nameInput, setNameInput] = useState('');
+  const [cgpaInput, setCgpaInput] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
-  // Academic change request form
+  // Academic change request form (register number, course, batch year only — CGPA is edited directly)
   const [reqRegNo, setReqRegNo] = useState('');
   const [reqDeptId, setReqDeptId] = useState('');
   const [reqBatchYear, setReqBatchYear] = useState('');
-  const [reqCgpa, setReqCgpa] = useState('');
   const [reqReason, setReqReason] = useState('');
 
   // Email change form
@@ -98,6 +98,7 @@ export function StudentProfilePage() {
       ]);
       setProfile(profileRes.profile);
       setNameInput(profileRes.profile.name);
+      setCgpaInput(profileRes.profile.cgpa !== null ? profileRes.profile.cgpa.toFixed(2) : '');
       setChangeRequests(reqsRes.items);
       setPendingEmailChange(reqsRes.pendingEmailChange);
       setCourses(deptsRes.items);
@@ -121,19 +122,34 @@ export function StudentProfilePage() {
       return;
     }
 
+    const trimmedCgpa = cgpaInput.trim();
+    let parsedCgpa: number | null = null;
+    if (trimmedCgpa !== '') {
+      const n = Number(trimmedCgpa);
+      if (!Number.isFinite(n) || n < 0 || n > 10) {
+        setNameFeedback({ kind: 'error', message: 'CGPA must be between 0 and 10.' });
+        return;
+      }
+      if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
+        setNameFeedback({ kind: 'error', message: 'CGPA can have at most 2 decimal places.' });
+        return;
+      }
+      parsedCgpa = Number(n.toFixed(2));
+    }
+
     setSavingName(true);
     try {
       await apiRequest('/api/student/profile', {
         method: 'PATCH',
-        body: JSON.stringify({ name: trimmed }),
+        body: JSON.stringify({ name: trimmed, cgpa: parsedCgpa }),
       });
       await loadProfile(false);
       await refresh();
-      setNameFeedback({ kind: 'success', message: 'Name updated.' });
+      setNameFeedback({ kind: 'success', message: 'Profile updated.' });
     } catch (err) {
       setNameFeedback({
         kind: 'error',
-        message: err instanceof ApiError ? err.message : 'Could not update name.',
+        message: err instanceof ApiError ? err.message : 'Could not update profile.',
       });
     } finally {
       setSavingName(false);
@@ -180,14 +196,12 @@ export function StudentProfilePage() {
     if (reqRegNo.trim()) payload.requestedRegisterNo = reqRegNo.trim().toUpperCase();
     if (reqDeptId) payload.requestedDepartmentId = Number(reqDeptId);
     if (reqBatchYear.trim()) payload.requestedBatchYear = Number(reqBatchYear);
-    if (reqCgpa.trim()) payload.requestedCgpa = Number(reqCgpa);
     if (reqReason.trim()) payload.reason = reqReason.trim();
 
     if (
       payload.requestedRegisterNo === undefined &&
       payload.requestedDepartmentId === undefined &&
-      payload.requestedBatchYear === undefined &&
-      payload.requestedCgpa === undefined
+      payload.requestedBatchYear === undefined
     ) {
       setReqFeedback({ kind: 'error', message: 'Enter at least one detail you want to change.' });
       return;
@@ -202,7 +216,6 @@ export function StudentProfilePage() {
       setReqRegNo('');
       setReqDeptId('');
       setReqBatchYear('');
-      setReqCgpa('');
       setReqReason('');
       await loadProfile(false);
       setReqFeedback({ kind: 'success', message: res.message });
@@ -301,7 +314,7 @@ export function StudentProfilePage() {
                 <div className="px-4 py-3.5 sm:border-l sm:border-rule sm:px-6">
                   <dt className="text-xs font-semibold text-slate-muted">CGPA</dt>
                   <dd className="mt-0.5 text-base font-bold text-ink">
-                    {profile.cgpa.toFixed(2)}
+                    {formatCgpa(profile.cgpa)}
                   </dd>
                 </div>
               </dl>
@@ -388,10 +401,10 @@ export function StudentProfilePage() {
               </div>
             </section>
 
-            {/* Editable display name */}
+            {/* Editable display name and optional CGPA */}
             <section className="border border-ink bg-paper">
               <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
-                <h2 className="font-board text-lg font-bold text-paper">Display name</h2>
+                <h2 className="font-board text-lg font-bold text-paper">Display name and CGPA</h2>
               </div>
               <form
                 onSubmit={(e) => void handleSaveName(e)}
@@ -422,14 +435,34 @@ export function StudentProfilePage() {
                       className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-base text-ink focus:border-board"
                     />
                   </div>
+                  <div className="sm:w-44">
+                    <label htmlFor="profile-cgpa" className="block text-sm font-semibold text-ink">
+                      CGPA (optional)
+                    </label>
+                    <input
+                      id="profile-cgpa"
+                      type="number"
+                      min={0}
+                      max={10}
+                      step="0.01"
+                      value={cgpaInput}
+                      onChange={(e) => setCgpaInput(e.target.value)}
+                      placeholder="Not provided"
+                      className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-base text-ink focus:border-board"
+                    />
+                  </div>
                   <button
                     type="submit"
                     disabled={savingName}
                     className="min-h-[44px] shrink-0 rounded-[2px] bg-board px-5 py-2 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
                   >
-                    {savingName ? 'Saving…' : 'Save name'}
+                    {savingName ? 'Saving…' : 'Save details'}
                   </button>
                 </div>
+                <p className="text-xs text-slate-muted">
+                  CGPA is optional and updates immediately without coordinator approval. Leave blank
+                  to show &ldquo;Not provided&rdquo;.
+                </p>
               </form>
             </section>
 
@@ -491,7 +524,7 @@ export function StudentProfilePage() {
               </form>
             </section>
 
-            {/* Request changes to register number, course, batch year, CGPA */}
+            {/* Request changes to register number, course, batch year */}
             <section className="border border-ink bg-paper">
               <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
                 <h2 className="font-board text-lg font-bold text-paper">
@@ -500,7 +533,7 @@ export function StudentProfilePage() {
               </div>
               <div className="space-y-5 px-4 py-5 sm:px-6">
                 <p className="text-sm text-slate-muted">
-                  Changes to register number, course, batch year, or CGPA are reviewed by the Staff
+                  Changes to register number, course, or batch year are reviewed by the Staff
                   Coordinator of your current course. Your current values apply until approved.
                 </p>
 
@@ -567,19 +600,6 @@ export function StudentProfilePage() {
                           className="min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 text-sm text-ink"
                         />
                       </label>
-                      <label className="block space-y-1">
-                        <span className="text-sm font-semibold text-ink">New CGPA</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={10}
-                          step="0.01"
-                          value={reqCgpa}
-                          onChange={(e) => setReqCgpa(e.target.value)}
-                          placeholder={profile.cgpa.toFixed(2)}
-                          className="min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 text-sm text-ink"
-                        />
-                      </label>
                     </div>
                     <label className="block space-y-1">
                       <span className="text-sm font-semibold text-ink">Reason (optional)</span>
@@ -643,9 +663,6 @@ export function StudentProfilePage() {
                             )}
                             {r.requestedBatchYear !== null && (
                               <li>Batch year: {r.requestedBatchYear}</li>
-                            )}
-                            {r.requestedCgpa !== null && (
-                              <li>CGPA: {r.requestedCgpa.toFixed(2)}</li>
                             )}
                           </ul>
                           {r.reviewNote && (

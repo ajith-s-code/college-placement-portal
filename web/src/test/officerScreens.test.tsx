@@ -68,7 +68,6 @@ describe('Officer screens (Phase 6 part 2)', () => {
             driveEmail: null,
             driveDate: '2027-02-15',
             deadline: '2027-02-05T17:00:00Z',
-            minCgpa: 7.0,
             maxArrears: 0,
             status,
             matchingStudentCount: 0,

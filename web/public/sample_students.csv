@@ -1,5 +1,5 @@
 name,email,register_no,course_name,stream,batch_year,cgpa,arrears
 Aarav Nair,aarav.nair.sample@student-fake.edu,2027ACS901,B.Sc. Computer Science,aided,2027,8.45,0
-Ananya Iyer,ananya.iyer.sample@student-fake.edu,2027UCS901,B.Sc. Computer Science,unaided,2027,7.90,0
+Ananya Iyer,ananya.iyer.sample@student-fake.edu,2027UCS901,B.Sc. Computer Science,unaided,2027,,0
 Karthik Rao,karthik.rao.sample@student-fake.edu,2027COM901,B.Com. Computer Applications,unaided,2027,7.25,1
 Meera Menon,meera.menon.sample@student-fake.edu,2027ENG901,BA English Literature,aided,2027,8.10,0

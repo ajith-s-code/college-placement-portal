@@ -138,7 +138,6 @@ async function ensureDrive(
     driveEmail: string;
     driveDateOffsetDays: number;
     deadlineOffsetDays: number;
-    minCgpa: number;
     maxArrears: number | null;
     status: 'draft' | 'published' | 'closed' | 'cancelled';
     createdBy: string;
@@ -158,13 +157,13 @@ async function ensureDrive(
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO drives (
        company_id, title, description, location, package_details, drive_email,
-       drive_date, deadline, min_cgpa, max_arrears, status, created_by
+       drive_date, deadline, max_arrears, status, created_by
      )
      VALUES (
        $1, $2, $3, $4, $5, $6,
        (CURRENT_DATE + ($7::int)),
        (now() + make_interval(days => $8::int)),
-       $9, $10, $11::drive_status, $12
+       $9, $10::drive_status, $11
      )
      RETURNING id::text AS id`,
     [
@@ -176,7 +175,6 @@ async function ensureDrive(
       params.driveEmail,
       params.driveDateOffsetDays,
       params.deadlineOffsetDays,
-      params.minCgpa,
       params.maxArrears,
       params.status,
       params.createdBy,
@@ -373,7 +371,6 @@ export async function seedFakeData(
       driveEmail: 'careers@zenith.example',
       driveDateOffsetDays: 18,
       deadlineOffsetDays: 10,
-      minCgpa: 7.0,
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
@@ -395,7 +392,6 @@ export async function seedFakeData(
       driveEmail: 'campus@northstar.example',
       driveDateOffsetDays: 12,
       deadlineOffsetDays: 2, // within 3 days -> shows Amber "Closing soon"
-      minCgpa: 6.0,
       maxArrears: null,
       status: 'published',
       createdBy: officer1Id,
@@ -416,7 +412,6 @@ export async function seedFakeData(
       driveEmail: 'hiring@cobalt.example',
       driveDateOffsetDays: 5,
       deadlineOffsetDays: 2,
-      minCgpa: 7.0,
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
@@ -437,7 +432,6 @@ export async function seedFakeData(
       driveEmail: 'fellows@meridian.example',
       driveDateOffsetDays: 30,
       deadlineOffsetDays: 20,
-      minCgpa: 7.0,
       maxArrears: 0,
       status: 'draft',
       createdBy: officer1Id,
@@ -458,7 +452,6 @@ export async function seedFakeData(
       driveEmail: 'ops@harbor.example',
       driveDateOffsetDays: -10,
       deadlineOffsetDays: 1,
-      minCgpa: 7.0,
       maxArrears: 0,
       status: 'published',
       createdBy: officer1Id,
@@ -479,7 +472,6 @@ export async function seedFakeData(
       driveEmail: 'campus@ledgerbridge.example',
       driveDateOffsetDays: 22,
       deadlineOffsetDays: 14,
-      minCgpa: 6.5,
       maxArrears: 1,
       status: 'published',
       createdBy: officer1Id,

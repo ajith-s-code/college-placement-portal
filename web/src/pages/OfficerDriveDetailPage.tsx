@@ -14,6 +14,7 @@ import {
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseStandalone } from '../lib/courses';
+import { formatCgpa } from '../lib/format';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
 interface DriveDetail {
@@ -26,7 +27,6 @@ interface DriveDetail {
   driveEmail: string | null;
   driveDate: string;
   deadline: string;
-  minCgpa: number;
   maxArrears: number | null;
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   matchingStudentCount?: number;
@@ -45,7 +45,7 @@ interface ApplicantRow {
   departmentName: string;
   departmentStream: 'aided' | 'unaided';
   batchYear: number;
-  cgpa: number;
+  cgpa: number | null;
   arrears: number;
   status: BoardStatus;
   resumeFileId: string | null;
@@ -80,7 +80,6 @@ export function OfficerDriveDetailPage() {
   const [showEdit, setShowEdit] = useState(false);
   const [editDeptIds, setEditDeptIds] = useState<number[]>([]);
   const [editBatchesText, setEditBatchesText] = useState('');
-  const [editMinCgpa, setEditMinCgpa] = useState('0');
   const [editMaxArrears, setEditMaxArrears] = useState('');
   const [editDeadlineLocal, setEditDeadlineLocal] = useState('');
 
@@ -106,7 +105,6 @@ export function OfficerDriveDetailPage() {
       setAllDepartments(deptRes.items);
       setEditDeptIds(d.departments.map((dep) => dep.id));
       setEditBatchesText(d.batchYears.join(', '));
-      setEditMinCgpa(String(d.minCgpa));
       setEditMaxArrears(d.maxArrears === null ? '' : String(d.maxArrears));
       setEditDeadlineLocal(toDatetimeLocalValue(d.deadline));
       setRounds(
@@ -148,7 +146,6 @@ export function OfficerDriveDetailPage() {
           body: JSON.stringify({
             departmentIds: editDeptIds,
             batchYears: parsedBatches,
-            minCgpa: Number(editMinCgpa),
             maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
             deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
           }),
@@ -314,7 +311,6 @@ export function OfficerDriveDetailPage() {
                       : 'None assigned'}{' '}
                     · <strong>Batches:</strong>{' '}
                     {drive.batchYears.length > 0 ? drive.batchYears.join(', ') : 'None assigned'} ·{' '}
-                    <strong>CGPA:</strong> {drive.minCgpa.toFixed(2)}+ ·{' '}
                     <strong>Max arrears:</strong> {drive.maxArrears ?? 'No limit'}
                   </p>
                   {drive.matchingStudentCount !== undefined && (
@@ -367,7 +363,7 @@ export function OfficerDriveDetailPage() {
                   onSubmit={(e) => void handleSaveEligibility(e)}
                   className="mt-5 space-y-4 border-t border-rule pt-4"
                 >
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
                       <label htmlFor="edit-batches" className="block text-sm font-semibold text-ink">
                         Batch years (comma-separated)
@@ -377,21 +373,6 @@ export function OfficerDriveDetailPage() {
                         type="text"
                         value={editBatchesText}
                         onChange={(e) => setEditBatchesText(e.target.value)}
-                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="edit-cgpa" className="block text-sm font-semibold text-ink">
-                        Minimum CGPA
-                      </label>
-                      <input
-                        id="edit-cgpa"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="10"
-                        value={editMinCgpa}
-                        onChange={(e) => setEditMinCgpa(e.target.value)}
                         className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
                       />
                     </div>
@@ -473,7 +454,7 @@ export function OfficerDriveDetailPage() {
                             </strong>
                             , batch{' '}
                             <strong>{noBatches ? 'none' : drive.batchYears.join(', ')}</strong>,
-                            CGPA <strong>{drive.minCgpa.toFixed(2)}+</strong>, and max arrears{' '}
+                            and max arrears{' '}
                             <strong>{drive.maxArrears ?? 'no limit'}</strong> will see this drive
                             and be notified. Students in other departments will not see it.
                           </p>
@@ -721,7 +702,7 @@ export function OfficerDriveDetailPage() {
                         </p>
                         <p className="text-xs text-slate-muted">
                           {formatCourseStandalone({ name: a.departmentName, stream: a.departmentStream })}{' '}
-                          · Batch {a.batchYear} · CGPA {a.cgpa.toFixed(2)} ·{' '}
+                          · Batch {a.batchYear} · CGPA {formatCgpa(a.cgpa)} ·{' '}
                           {a.arrears} arrears
                         </p>
                       </div>

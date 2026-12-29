@@ -121,8 +121,8 @@ async function buildFixture() {
 
   const cseDriveId = (
     await db.query<{ id: string }>(
-      `INSERT INTO drives (company_id, title, drive_date, deadline, min_cgpa, max_arrears, status, created_by)
-       VALUES ($1, 'CSE Drive', CURRENT_DATE + 10, now() + interval '10 days', 7.0, 0, 'published', $2)
+      `INSERT INTO drives (company_id, title, drive_date, deadline, max_arrears, status, created_by)
+       VALUES ($1, 'CSE Drive', CURRENT_DATE + 10, now() + interval '10 days', 0, 'published', $2)
        RETURNING id::text AS id`,
       [compId, offId],
     )
@@ -135,8 +135,8 @@ async function buildFixture() {
 
   const itDriveId = (
     await db.query<{ id: string }>(
-      `INSERT INTO drives (company_id, title, drive_date, deadline, min_cgpa, max_arrears, status, created_by)
-       VALUES ($1, 'IT Drive', CURRENT_DATE + 10, now() + interval '10 days', 7.0, 0, 'published', $2)
+      `INSERT INTO drives (company_id, title, drive_date, deadline, max_arrears, status, created_by)
+       VALUES ($1, 'IT Drive', CURRENT_DATE + 10, now() + interval '10 days', 0, 'published', $2)
        RETURNING id::text AS id`,
       [compId, offId],
     )
