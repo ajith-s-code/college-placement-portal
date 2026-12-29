@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createApp, type CreateAppOptions } from '../src/app.js';
 import { hashPassword } from '../src/auth/crypto.js';
+import { FAKE_DEPARTMENTS } from '../src/db/seed.js';
 import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
 import { NotificationWorker } from '../src/notifications/worker.js';
@@ -586,6 +587,102 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
           .attach('file', FAKE_PDF, { filename: 'fake.csv', contentType: 'text/csv' })
       ).status,
     ).toBe(400);
+  });
+
+  it('previews web/public/sample_students.csv and imports 300 fake students on placement_portal_test', async () => {
+    const w = await setupWorld({ maxCsvBytes: 5 * 1024 * 1024, maxCsvRows: 2000 });
+    const off = await w.login('officer@fake.edu');
+
+    // Seed all 25 UG courses (8 aided, 17 unaided) into placement_portal_test
+    for (const dept of FAKE_DEPARTMENTS) {
+      await w.db.query(
+        `INSERT INTO departments (code, name, stream)
+         VALUES ($1, $2, $3::department_stream)
+         ON CONFLICT (code) DO NOTHING`,
+        [dept.code, dept.name, dept.stream],
+      );
+    }
+
+    // 1. Validate the downloadable sample CSV file itself against all 25 courses
+    const sampleCsvPath = resolve(process.cwd(), '..', 'web', 'public', 'sample_students.csv');
+    const sampleCsv = await readFile(sampleCsvPath);
+    const samplePreview = await off.agent
+      .post('/api/officer/students/import/preview')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', sampleCsv, { filename: 'sample_students.csv', contentType: 'text/csv' });
+    expect(samplePreview.status).toBe(200);
+    expect(samplePreview.body.canConfirm).toBe(true);
+    expect(samplePreview.body.errorCount).toBe(0);
+    expect(samplePreview.body.validCount).toBe(4);
+
+    // 2. Generate 300 fake students across all 25 UG courses (including both CS streams)
+    const lines = ['name,email,register_no,course_name,stream,batch_year,cgpa,arrears'];
+    for (let i = 1; i <= 300; i += 1) {
+      const dept = FAKE_DEPARTMENTS[(i - 1) % FAKE_DEPARTMENTS.length]!;
+      const cleanCourseName = dept.name.replace(/\s*\((Aided|Unaided)\)\s*$/i, '').trim();
+      const num = String(i).padStart(3, '0');
+      const cgpa = (6 + (i % 40) * 0.1).toFixed(2);
+      const arrears = i % 7 === 0 ? 1 : 0;
+      lines.push(
+        `Fake Student ${num},bulk300_${num}@student-fake.edu,2027BULK${num},${cleanCourseName},${dept.stream},2027,${cgpa},${arrears}`,
+      );
+    }
+    const bulkCsv = Buffer.from(lines.join('\n'), 'utf8');
+
+    const preview = await off.agent
+      .post('/api/officer/students/import/preview')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', bulkCsv, { filename: 'students_300.csv', contentType: 'text/csv' });
+    expect(preview.status).toBe(200);
+    expect(preview.body.totalRows).toBe(300);
+    expect(preview.body.validCount).toBe(300);
+    expect(preview.body.errorCount).toBe(0);
+    expect(preview.body.canConfirm).toBe(true);
+
+    // Preview must not save anything
+    const beforeCount = await w.db.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM student_profiles WHERE register_no LIKE '2027BULK%'",
+    );
+    expect(Number(beforeCount.rows[0]!.count)).toBe(0);
+
+    // Confirm imports all 300 atomically
+    const confirm = await off.agent
+      .post('/api/officer/students/import/confirm')
+      .set('X-CSRF-Token', off.csrf)
+      .attach('file', bulkCsv, { filename: 'students_300.csv', contentType: 'text/csv' });
+    expect(confirm.status).toBe(201);
+    expect(confirm.body.importedCount).toBe(300);
+
+    const [profileRes, userRes, tokenRes, outboxRes, auditRes] = await Promise.all([
+      w.db.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM student_profiles WHERE register_no LIKE '2027BULK%'",
+      ),
+      w.db.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM users WHERE email LIKE 'bulk300_%@student-fake.edu' AND role = 'student' AND activated_at IS NULL AND is_active = TRUE",
+      ),
+      w.db.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+         FROM auth_tokens t
+         JOIN users u ON u.id = t.user_id
+         WHERE u.email LIKE 'bulk300_%@student-fake.edu'
+           AND t.purpose = 'account_activation'
+           AND t.used_at IS NULL`,
+      ),
+      w.db.query<{ count: string }>('SELECT count(*)::text AS count FROM email_outbox'),
+      w.db.query<{ details: { importedCount: number } }>(
+        "SELECT details FROM audit_log WHERE action = 'students.csv_imported' ORDER BY id DESC LIMIT 1",
+      ),
+    ]);
+
+    expect(Number(profileRes.rows[0]!.count)).toBe(300);
+    expect(Number(userRes.rows[0]!.count)).toBe(300);
+    expect(Number(tokenRes.rows[0]!.count)).toBe(300);
+    expect(auditRes.rows[0]!.details.importedCount).toBe(300);
+
+    // Currently CSV activation emails are sent synchronously inside the HTTP request,
+    // NOT queued in email_outbox for background worker retries.
+    expect(w.mailer.getOutbox!()).toHaveLength(300);
+    expect(Number(outboxRes.rows[0]!.count)).toBe(0);
   });
 });
 

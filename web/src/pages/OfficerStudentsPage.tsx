@@ -155,11 +155,22 @@ export function OfficerStudentsPage() {
             <h2 className="font-board text-lg font-bold text-paper">Import students by CSV</h2>
           </div>
           <div className="space-y-4 px-4 py-5 sm:px-5">
-            <p className="text-sm text-slate-muted">
-              Required columns: <code>name, email, register_no, course_name, stream, batch_year, cgpa, arrears</code>{' '}
-              (where <code>stream</code> is <code>aided</code> or <code>unaided</code>).
-              Review the preview before anything is saved.
-            </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <p className="text-sm text-slate-muted">
+                Required columns:{' '}
+                <code>name, email, register_no, course_name, stream, batch_year, cgpa, arrears</code>{' '}
+                (where <code>stream</code> is <code>aided</code> or <code>unaided</code>). Up to
+                2,000 rows and 5 MB per file. Review the preview before anything is saved.
+              </p>
+              <a
+                href="/sample_students.csv"
+                download="sample_students.csv"
+                className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download sample CSV
+              </a>
+            </div>
             <form
               onSubmit={(e) => void handlePreviewCsv(e)}
               className="flex flex-col gap-3 sm:flex-row sm:items-end"

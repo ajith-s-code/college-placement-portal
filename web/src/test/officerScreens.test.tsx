@@ -173,7 +173,11 @@ describe('Officer screens (Phase 6 part 2)', () => {
       </MemoryRouter>,
     );
 
-    const fileInput = await screen.findByLabelText(/student csv file/i);
+    const sampleLink = await screen.findByRole('link', { name: 'Download sample CSV' });
+    expect(sampleLink).toHaveAttribute('href', '/sample_students.csv');
+    expect(sampleLink).toHaveAttribute('download', 'sample_students.csv');
+
+    const fileInput = screen.getByLabelText(/student csv file/i);
     const csv = new File(['name,email'], 'students.csv', { type: 'text/csv' });
     fireEvent.change(fileInput, { target: { files: [csv] } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview CSV' }));
