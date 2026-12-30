@@ -12,9 +12,22 @@ export interface AuthUser {
   mustChangePassword: boolean;
 }
 
+export interface PublicAppConfig {
+  demoMode: boolean;
+  uploadsEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+const DEFAULT_CONFIG: PublicAppConfig = {
+  demoMode: false,
+  uploadsEnabled: true,
+  emailEnabled: true,
+};
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  config: PublicAppConfig;
   login: (email: string, password: string, turnstileToken: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -40,6 +53,7 @@ export function getHomePathForRole(role: UserRole): string {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [config, setConfig] = useState<PublicAppConfig>(DEFAULT_CONFIG);
 
   const refresh = useCallback(async () => {
     try {
@@ -58,6 +72,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refresh();
+    void apiRequest<PublicAppConfig>('/api/config')
+      .then((next) => {
+        if (next && typeof next.demoMode === 'boolean') {
+          setConfig({
+            demoMode: next.demoMode,
+            uploadsEnabled: next.uploadsEnabled ?? true,
+            emailEnabled: next.emailEnabled ?? true,
+          });
+        }
+      })
+      .catch(() => {
+        // Keep safe defaults if /api/config is unavailable (e.g. older mocks).
+      });
   }, [refresh]);
 
   const login = useCallback(async (email: string, password: string, turnstileToken: string) => {
@@ -88,7 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refresh, changePassword }}>
+    <AuthContext.Provider value={{ user, loading, config, login, logout, refresh, changePassword }}>
       {children}
     </AuthContext.Provider>
   );

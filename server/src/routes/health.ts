@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import type { DbPool } from '../db/types.js';
 
-export function createHealthRouter(db: DbPool): Router {
+export interface PublicAppConfig {
+  demoMode: boolean;
+  uploadsEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+export function createHealthRouter(db: DbPool, publicConfig?: PublicAppConfig): Router {
   const router = Router();
 
   router.get('/health', async (_req, res, next) => {
@@ -11,6 +17,16 @@ export function createHealthRouter(db: DbPool): Router {
     } catch (err) {
       next(err);
     }
+  });
+
+  router.get('/config', (_req, res) => {
+    res.status(200).json(
+      publicConfig ?? {
+        demoMode: false,
+        uploadsEnabled: true,
+        emailEnabled: true,
+      },
+    );
   });
 
   return router;

@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import { CompanyFormOfficerPanel } from '../components/CompanyFormOfficerPanel';
 import {
@@ -71,6 +72,7 @@ function toDatetimeLocalValue(iso: string): string {
 
 export function OfficerDriveDetailPage() {
   const { driveId } = useParams<{ driveId: string }>();
+  const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [drive, setDrive] = useState<DriveDetail | null>(null);
@@ -713,32 +715,38 @@ export function OfficerDriveDetailPage() {
                   </ul>
                 )}
 
-                <form
-                  onSubmit={(e) => void handleUploadAttachment(e)}
-                  className="flex flex-col gap-3 sm:flex-row sm:items-end"
-                >
-                  <div className="flex-1">
-                    <label htmlFor="att-file" className="block text-sm font-semibold text-ink">
-                      Upload attachment (PDF, PNG, JPEG, DOCX, XLSX)
-                    </label>
-                    <input
-                      ref={fileRef}
-                      id="att-file"
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx"
-                      onChange={(e) => setAttFile(e.target.files?.[0] ?? null)}
-                      className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={busy || !attFile}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper disabled:opacity-60"
+                {!config.uploadsEnabled ? (
+                  <p className="border border-rule bg-surface-alt px-3 py-2 text-sm text-slate-muted">
+                    Attachment uploads are disabled in this demo.
+                  </p>
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleUploadAttachment(e)}
+                    className="flex flex-col gap-3 sm:flex-row sm:items-end"
                   >
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                    Upload
-                  </button>
-                </form>
+                    <div className="flex-1">
+                      <label htmlFor="att-file" className="block text-sm font-semibold text-ink">
+                        Upload attachment (PDF, PNG, JPEG, DOCX, XLSX)
+                      </label>
+                      <input
+                        ref={fileRef}
+                        id="att-file"
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx"
+                        onChange={(e) => setAttFile(e.target.files?.[0] ?? null)}
+                        className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={busy || !attFile}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper disabled:opacity-60"
+                    >
+                      <Upload className="h-4 w-4" aria-hidden="true" />
+                      Upload
+                    </button>
+                  </form>
+                )}
               </div>
             </section>
 

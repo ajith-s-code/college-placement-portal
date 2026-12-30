@@ -761,9 +761,9 @@ describe('bootstrap and fake seed data', () => {
     const run1 = await seedFakeData(db, testPasswords);
     expect(run1.departments).toBe(25);
     expect(run1.students).toBe(54); // 2 per course (50) + 4 showcase students
-    expect(run1.companies).toBe(6);
-    expect(run1.drives).toBe(6);
-    expect(run1.applications).toBe(8);
+    expect(run1.companies).toBe(7);
+    expect(run1.drives).toBe(7);
+    expect(run1.applications).toBe(9);
     expect(run1.prepMaterials).toBe(48);
 
     // Second run creates zero duplicates

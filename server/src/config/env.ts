@@ -79,13 +79,20 @@ export const serverEnvSchema = z.object({
   TURNSTILE_SITE_KEY: z.string().default('1x00000000000000000000AA'),
   TURNSTILE_SECRET_KEY: z.string().default('1x0000000000000000000000000000000AA'),
 
-  EMAIL_MODE: z.enum(['smtp', 'console', 'memory']).default('console'),
+  EMAIL_MODE: z.enum(['smtp', 'console', 'memory', 'disabled']).default('console'),
   EMAIL_FROM: z.string().min(3).default('Campus Placement Cell <noreply@example.edu>'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: booleanString.default(false),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
+
+  DEMO_MODE: booleanString.default(false),
+  UPLOADS_ENABLED: booleanString.default(true),
+  CRON_SECRET: z.string().optional(),
+
+  PG_POOL_MAX: z.coerce.number().int().min(1).max(50).default(20),
+  PG_POOL_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
 
   UPLOAD_DIR: z.string().min(1).default('./storage/uploads'),
   MAX_RESUME_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
@@ -132,11 +139,20 @@ export function loadServerEnv(): ServerEnv {
     if (!env.SESSION_COOKIE_SECURE) {
       throw new Error('SESSION_COOKIE_SECURE must be true in production.');
     }
-    if (env.EMAIL_MODE !== 'smtp') {
-      throw new Error('EMAIL_MODE must be smtp in production.');
-    }
-    if (!env.SMTP_HOST?.trim()) {
-      throw new Error('SMTP_HOST is required in production.');
+    if (env.DEMO_MODE) {
+      if (env.EMAIL_MODE !== 'disabled' && env.EMAIL_MODE !== 'smtp') {
+        throw new Error('EMAIL_MODE must be disabled or smtp in production demo mode.');
+      }
+      if (env.EMAIL_MODE === 'smtp' && !env.SMTP_HOST?.trim()) {
+        throw new Error('SMTP_HOST is required when EMAIL_MODE=smtp.');
+      }
+    } else {
+      if (env.EMAIL_MODE !== 'smtp') {
+        throw new Error('EMAIL_MODE must be smtp in production.');
+      }
+      if (!env.SMTP_HOST?.trim()) {
+        throw new Error('SMTP_HOST is required in production.');
+      }
     }
     if (!env.TURNSTILE_ENABLED || env.TURNSTILE_SECRET_KEY.startsWith('1x00000000')) {
       throw new Error('Production must enable Turnstile with a real secret key.');

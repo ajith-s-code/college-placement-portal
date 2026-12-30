@@ -13,7 +13,7 @@ export interface Mailer {
 }
 
 export interface MailerConfig {
-  mode: 'smtp' | 'console' | 'memory';
+  mode: 'smtp' | 'console' | 'memory' | 'disabled';
   from: string;
   smtp?: {
     host?: string;
@@ -25,6 +25,14 @@ export interface MailerConfig {
 }
 
 export function createMailer(config: MailerConfig): Mailer {
+  if (config.mode === 'disabled') {
+    return {
+      async sendMail(): Promise<void> {
+        // Silent no-op for demo deployments: never sends mail or logs tokens.
+      },
+    };
+  }
+
   if (config.mode === 'memory') {
     const outbox: EmailMessage[] = [];
     return {

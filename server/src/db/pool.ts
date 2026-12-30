@@ -3,12 +3,18 @@ import type { DbClient, DbPool, QueryResult, QueryResultRow } from './types.js';
 
 const { Pool } = pg;
 
-export function createPgPool(connectionString: string): DbPool {
+export interface PgPoolOptions {
+  max?: number;
+  idleTimeoutMillis?: number;
+  connectionTimeoutMillis?: number;
+}
+
+export function createPgPool(connectionString: string, options: PgPoolOptions = {}): DbPool {
   const pool = new Pool({
     connectionString,
-    max: 20,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    max: options.max ?? 20,
+    idleTimeoutMillis: options.idleTimeoutMillis ?? 30_000,
+    connectionTimeoutMillis: options.connectionTimeoutMillis ?? 10_000,
   });
 
   const wrapClient = (client: pg.PoolClient): DbClient => ({

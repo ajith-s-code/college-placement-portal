@@ -6,7 +6,10 @@ import { createMailer } from './mail/mailer.js';
 import { NotificationWorker } from './notifications/worker.js';
 
 const env = loadServerEnv();
-const db = createPgPool(env.DATABASE_URL);
+const db = createPgPool(env.DATABASE_URL, {
+  max: env.PG_POOL_MAX,
+  idleTimeoutMillis: env.PG_POOL_IDLE_TIMEOUT_MS,
+});
 const mailer = createMailer({
   mode: env.EMAIL_MODE,
   from: env.EMAIL_FROM,

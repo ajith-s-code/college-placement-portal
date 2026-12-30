@@ -1,5 +1,6 @@
 import { Download, ExternalLink, Pencil, Plus, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
   DepartmentStreamPicker,
@@ -48,6 +49,7 @@ function formatAssignedCourses(item: PrepMaterial): string {
 }
 
 export function OfficerPrepPage() {
+  const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [items, setItems] = useState<PrepMaterial[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
@@ -237,14 +239,20 @@ export function OfficerPrepPage() {
               <button
                 type="button"
                 aria-pressed={mode === 'file'}
+                disabled={!config.uploadsEnabled}
                 onClick={() => setMode('file')}
-                className={`min-h-[38px] px-3.5 text-sm font-semibold ${
+                className={`min-h-[38px] px-3.5 text-sm font-semibold disabled:opacity-50 ${
                   mode === 'file' ? 'bg-board text-paper' : 'bg-paper text-ink'
                 }`}
               >
                 Upload file
               </button>
             </div>
+            {!config.uploadsEnabled && (
+              <p className="text-xs text-slate-muted">
+                File uploads are disabled in this demo. You can still add website links.
+              </p>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>

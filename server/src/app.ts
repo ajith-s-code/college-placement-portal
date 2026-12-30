@@ -8,18 +8,20 @@ import type { DbPool } from './db/types.js';
 import { createMailer, type Mailer } from './mail/mailer.js';
 import { createAttachSession } from './middleware/auth.js';
 import { requireCsrf } from './middleware/csrf.js';
+import { blockInDemo, blockWhenUploadsDisabled } from './middleware/demo.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRateLimiters, type RateLimitConfig } from './middleware/rateLimit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createCoordinatorRouter } from './routes/coordinator.js';
 import { createFilesRouter } from './routes/files.js';
 import { createHealthRouter } from './routes/health.js';
+import { createInternalRouter } from './routes/internal.js';
 import { createNotificationsRouter } from './routes/notifications.js';
 import { createOfficerRouter } from './routes/officer.js';
 import { createPrepRouter } from './routes/prep.js';
 import { createStudentRouter } from './routes/student.js';
 import { createSuperAdminRouter } from './routes/superAdmin.js';
-import { LocalDiskStorage, type FileStorage } from './storage/index.js';
+import { DisabledStorage, LocalDiskStorage, type FileStorage } from './storage/index.js';
 
 export interface CreateAppOptions {
   db: DbPool;
@@ -51,7 +53,8 @@ export interface CreateAppOptions {
     | 'MAX_PREP_FILE_BYTES'
     | 'MAX_CSV_BYTES'
     | 'MAX_CSV_ROWS'
-  >;
+  > &
+    Partial<Pick<ServerEnv, 'DEMO_MODE' | 'UPLOADS_ENABLED' | 'CRON_SECRET'>>;
   mailer?: Mailer;
   storage?: FileStorage;
   verifyTurnstile?: TurnstileVerifier;
@@ -93,7 +96,13 @@ export function createApp(options: CreateAppOptions): Express {
         pass: env.SMTP_PASS,
       },
     });
-  const storage = options.storage ?? new LocalDiskStorage(env.UPLOAD_DIR);
+  const demoMode = env.DEMO_MODE ?? false;
+  const uploadsEnabled = env.UPLOADS_ENABLED ?? true;
+  const emailEnabled = env.EMAIL_MODE !== 'disabled';
+
+  const storage =
+    options.storage ??
+    (uploadsEnabled ? new LocalDiskStorage(env.UPLOAD_DIR) : new DisabledStorage());
   const verifyTurnstile =
     options.verifyTurnstile ??
     createTurnstileVerifier({
@@ -112,7 +121,41 @@ export function createApp(options: CreateAppOptions): Express {
   app.use(createAttachSession(db, cookieConfig.sessionCookieName));
   app.use(requireCsrf);
 
-  app.use('/api', createHealthRouter(db));
+  app.use('/api', createHealthRouter(db, { demoMode, uploadsEnabled, emailEnabled }));
+  app.use('/api/internal', createInternalRouter(db, env.CRON_SECRET));
+
+  if (!uploadsEnabled) {
+    const uploadDisabledMsg = 'File uploads are disabled in this demo.';
+    const uploadDisabled = blockWhenUploadsDisabled(false, uploadDisabledMsg);
+    app.post('/api/student/profile/resume', uploadDisabled);
+    app.post('/api/student/drives/:driveId/form-submitted', uploadDisabled);
+    app.post('/api/officer/drives/:id/attachments', uploadDisabled);
+    app.post('/api/prep/upload', uploadDisabled);
+  }
+
+  if (demoMode) {
+    const accountLockedMsg = 'Account changes and deletions are disabled in this demo.';
+    const accountLocked = blockInDemo(true, accountLockedMsg);
+    app.post('/api/auth/change-password', accountLocked);
+    app.post('/api/auth/password-reset/request', accountLocked);
+    app.post('/api/auth/password-reset/confirm', accountLocked);
+    app.post('/api/auth/activate', accountLocked);
+    app.post('/api/auth/confirm-email-change', accountLocked);
+    app.post('/api/student/profile/email-change-request', accountLocked);
+    app.patch('/api/super-admin/staff/:id', accountLocked);
+    app.delete('/api/super-admin/staff/:id', accountLocked);
+    app.post('/api/super-admin/staff/:id/resend-activation', accountLocked);
+    app.patch('/api/super-admin/students/:id', accountLocked);
+    app.delete('/api/super-admin/students/:id', accountLocked);
+
+    const csvConfirmLocked = blockInDemo(
+      true,
+      'CSV import confirmation is disabled in this demo. Preview still works.',
+    );
+    app.post('/api/officer/students/import/confirm', csvConfirmLocked);
+    app.post('/api/officer/drives/:driveId/rounds/:roundId/results/confirm', csvConfirmLocked);
+    app.post('/api/officer/drives/:driveId/form-submissions/import/confirm', csvConfirmLocked);
+  }
   app.use(
     '/api/auth',
     createAuthRouter({

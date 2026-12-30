@@ -1,4 +1,5 @@
 export type { FileStorage } from './types.js';
+export { DisabledStorage } from './disabled.js';
 export { LocalDiskStorage, assertSafeStorageKey } from './localDisk.js';
 export {
   detectFileTypeFromMagicBytes,

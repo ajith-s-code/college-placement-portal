@@ -140,6 +140,8 @@ async function ensureDrive(
     driveDateOffsetDays: number;
     deadlineOffsetDays: number;
     maxArrears: number | null;
+    registrationType?: 'in_portal' | 'company_form';
+    registrationUrl?: string | null;
     status: 'draft' | 'published' | 'closed' | 'cancelled';
     createdBy: string;
     deptIds: number[];
@@ -158,13 +160,13 @@ async function ensureDrive(
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO drives (
        company_id, title, description, location, package_details, drive_email,
-       drive_date, deadline, max_arrears, status, created_by
+       drive_date, deadline, max_arrears, registration_type, registration_url, status, created_by
      )
      VALUES (
        $1, $2, $3, $4, $5, $6,
        (CURRENT_DATE + ($7::int)),
        (now() + make_interval(days => $8::int)),
-       $9, $10::drive_status, $11
+       $9, $10::registration_type, $11, $12::drive_status, $13
      )
      RETURNING id::text AS id`,
     [
@@ -177,6 +179,8 @@ async function ensureDrive(
       params.driveDateOffsetDays,
       params.deadlineOffsetDays,
       params.maxArrears,
+      params.registrationType ?? 'in_portal',
+      params.registrationUrl ?? null,
       params.status,
       params.createdBy,
     ],
@@ -344,6 +348,7 @@ export async function seedFakeData(
     const meridianId = await ensureCompany(client, 'Meridian Core Labs (Fake)', 'https://meridian.example');
     const harborId = await ensureCompany(client, 'Harbor Cloud Corp (Fake)', 'https://harbor.example');
     const ledgerId = await ensureCompany(client, 'LedgerBridge FinServ (Fake)', 'https://ledgerbridge.example');
+    const skylineId = await ensureCompany(client, 'Skyline Tech (Fake)', 'https://skyline.example');
 
     const aCsId = deptIdsByCode.get('A-CS')!;
     const aMathId = deptIdsByCode.get('A-MATH')!;
@@ -484,6 +489,28 @@ export async function seedFakeData(
       ],
     });
 
+    const driveCompanyForm = await ensureDrive(client, {
+      companyId: skylineId,
+      title: 'Frontend Developer Intern',
+      description: 'Fake company-form drive demonstrating external registration tracking statuses.',
+      location: 'Bengaluru (Remote)',
+      packageDetails: '25,000 / month stipend',
+      driveEmail: 'interns@skyline.example',
+      driveDateOffsetDays: 25,
+      deadlineOffsetDays: 12,
+      maxArrears: null,
+      registrationType: 'company_form',
+      registrationUrl: 'https://skyline.example/apply',
+      status: 'published',
+      createdBy: officer1Id,
+      deptIds: [aCsId, uCsId, uBcaId, uItId, uCtId],
+      batches: [2026],
+      rounds: [
+        { roundNo: 1, name: 'UI Task Review', isFinal: false },
+        { roundNo: 2, name: 'Final Interview', isFinal: true },
+      ],
+    });
+
     // 7. Seed sample applications and results (idempotent)
     const ananyaId = studentIdsByReg.get('2026UCS101')!;
     const rohanId = studentIdsByReg.get('2026UCS102')!;
@@ -570,6 +597,71 @@ export async function seedFakeData(
         [driveClosed],
       );
     }
+
+    // Fake company-form tracking examples (no binary proof files needed).
+    // Ananya: submitted (awaiting officer verification)
+    await client.query(
+      `INSERT INTO drive_form_tracking (
+         drive_id, student_id, form_status, link_opened_at, first_submitted_at,
+         submitted_at, share_consent, share_consent_at
+       )
+       VALUES (
+         $1, $2, 'submitted', now() - interval '2 days', now() - interval '1 day',
+         now() - interval '1 day', TRUE, now() - interval '1 day'
+       )
+       ON CONFLICT (drive_id, student_id) DO NOTHING`,
+      [driveCompanyForm, ananyaId],
+    );
+
+    // Rohan: confirmed by officer
+    const rohanTracking = await client.query<{ id: string }>(
+      `INSERT INTO drive_form_tracking (
+         drive_id, student_id, form_status, link_opened_at, first_submitted_at,
+         submitted_at, share_consent, share_consent_at, reviewed_by, reviewed_at, confirmed_via
+       )
+       VALUES (
+         $1, $2, 'confirmed', now() - interval '3 days', now() - interval '2 days',
+         now() - interval '2 days', TRUE, now() - interval '2 days', $3, now() - interval '1 day', 'manual'
+       )
+       ON CONFLICT (drive_id, student_id) DO NOTHING
+       RETURNING id::text AS id`,
+      [driveCompanyForm, rohanId, officer1Id],
+    );
+    if (rohanTracking.rows[0]) {
+      await client.query("SET LOCAL placement.staff_confirm = 'on'");
+      await client.query(
+        `INSERT INTO applications (drive_id, student_id, share_consent, share_consent_at)
+         VALUES ($1, $2, TRUE, now() - interval '2 days')
+         ON CONFLICT (drive_id, student_id) DO NOTHING`,
+        [driveCompanyForm, rohanId],
+      );
+      await client.query("SET LOCAL placement.staff_confirm = 'off'");
+    }
+
+    // Kavya: rejected with reason
+    await client.query(
+      `INSERT INTO drive_form_tracking (
+         drive_id, student_id, form_status, link_opened_at, first_submitted_at,
+         submitted_at, share_consent, reviewed_by, reviewed_at, rejection_reason
+       )
+       VALUES (
+         $1, $2, 'rejected', now() - interval '3 days', now() - interval '2 days',
+         now() - interval '2 days', FALSE, $3, now() - interval '6 hours',
+         'Screenshot was cropped. Please upload a full confirmation view.'
+       )
+       ON CONFLICT (drive_id, student_id) DO NOTHING`,
+      [driveCompanyForm, kavyaId, officer1Id],
+    );
+
+    // Vikram: link opened only
+    await client.query(
+      `INSERT INTO drive_form_tracking (
+         drive_id, student_id, form_status, link_opened_at
+       )
+       VALUES ($1, $2, 'link_opened', now() - interval '12 hours')
+       ON CONFLICT (drive_id, student_id) DO NOTHING`,
+      [driveCompanyForm, vikramId],
+    );
 
     // 8. Curated course-wise preparation materials across all 3 categories
     await syncCuratedPrepLinks(client, officer1Id, deptIdsByCode);

@@ -1,5 +1,6 @@
 import { Check, ExternalLink, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { ApiError, apiRequest } from '../lib/api';
 import {
   FORM_STATUS_LABELS,
@@ -59,6 +60,7 @@ export function CompanyFormOfficerPanel({
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [data, setData] = useState<PaginatedSubmissions | null>(null);
+  const { config } = useAuth();
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -285,7 +287,13 @@ export function CompanyFormOfficerPanel({
                 </div>
               )}
 
-              {preview.canConfirm && !confirmCsv && (
+              {preview.canConfirm && config.demoMode && (
+                <p className="border border-rule bg-surface-alt px-3 py-2 text-sm text-slate-muted">
+                  CSV preview is enabled, but confirming CSV imports is disabled in this demo.
+                </p>
+              )}
+
+              {preview.canConfirm && !config.demoMode && !confirmCsv && (
                 <button
                   type="button"
                   onClick={() => setConfirmCsv(true)}
@@ -296,7 +304,7 @@ export function CompanyFormOfficerPanel({
                 </button>
               )}
 
-              {preview.canConfirm && confirmCsv && (
+              {preview.canConfirm && !config.demoMode && confirmCsv && (
                 <div className="flex flex-wrap items-center gap-2 border border-amber bg-paper px-3 py-2.5">
                   <span className="text-sm font-semibold text-ink">
                     Mark {preview.matchedCount} matched students as Confirmed?

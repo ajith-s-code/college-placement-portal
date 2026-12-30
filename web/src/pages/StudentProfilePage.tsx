@@ -52,7 +52,7 @@ interface ChangeRequestsResponse {
 }
 
 export function StudentProfilePage() {
-  const { refresh } = useAuth();
+  const { refresh, config } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [profile, setProfile] = useState<StudentProfile | null>(null);
@@ -370,34 +370,40 @@ export function StudentProfilePage() {
                   </p>
                 )}
 
-                <form
-                  onSubmit={(e) => void handleUploadResume(e)}
-                  className="flex flex-col gap-3 sm:flex-row sm:items-end"
-                >
-                  <div className="flex-1">
-                    <label htmlFor="resume-file" className="block text-sm font-semibold text-ink">
-                      {profile.resumeFileId
-                        ? 'Replace resume (PDF only, max 5 MB)'
-                        : 'Upload resume (PDF only, max 5 MB)'}
-                    </label>
-                    <input
-                      ref={fileInputRef}
-                      id="resume-file"
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                      className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-sm text-ink file:mr-3 file:rounded-[2px] file:border file:border-ink file:bg-surface-alt file:px-3 file:py-1 file:text-sm file:font-semibold file:text-ink"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={uploading || !selectedFile}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] bg-board px-5 py-2 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
+                {!config.uploadsEnabled ? (
+                  <p className="border border-rule bg-surface-alt px-3 py-2 text-sm text-slate-muted">
+                    Resume uploads are disabled in this demo.
+                  </p>
+                ) : (
+                  <form
+                    onSubmit={(e) => void handleUploadResume(e)}
+                    className="flex flex-col gap-3 sm:flex-row sm:items-end"
                   >
-                    <Upload className="h-4 w-4" aria-hidden="true" />
-                    {uploading ? 'Uploading…' : 'Upload resume'}
-                  </button>
-                </form>
+                    <div className="flex-1">
+                      <label htmlFor="resume-file" className="block text-sm font-semibold text-ink">
+                        {profile.resumeFileId
+                          ? 'Replace resume (PDF only, max 5 MB)'
+                          : 'Upload resume (PDF only, max 5 MB)'}
+                      </label>
+                      <input
+                        ref={fileInputRef}
+                        id="resume-file"
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                        className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-sm text-ink file:mr-3 file:rounded-[2px] file:border file:border-ink file:bg-surface-alt file:px-3 file:py-1 file:text-sm file:font-semibold file:text-ink"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={uploading || !selectedFile}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] bg-board px-5 py-2 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
+                    >
+                      <Upload className="h-4 w-4" aria-hidden="true" />
+                      {uploading ? 'Uploading…' : 'Upload resume'}
+                    </button>
+                  </form>
+                )}
               </div>
             </section>
 
@@ -498,29 +504,35 @@ export function StudentProfilePage() {
                     <ErrorBanner message={emailFeedback.message} />
                   ))}
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                  <div className="flex-1">
-                    <label htmlFor="new-email" className="block text-sm font-semibold text-ink">
-                      New email address
-                    </label>
-                    <input
-                      id="new-email"
-                      type="email"
-                      required
-                      value={newEmailInput}
-                      onChange={(e) => setNewEmailInput(e.target.value)}
-                      placeholder="newname@example.edu"
-                      className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-base text-ink focus:border-board"
-                    />
+                {config.demoMode || !config.emailEnabled ? (
+                  <p className="border border-rule bg-surface-alt px-3 py-2 text-sm text-slate-muted">
+                    Email changes are disabled in this demo.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <div className="flex-1">
+                      <label htmlFor="new-email" className="block text-sm font-semibold text-ink">
+                        New email address
+                      </label>
+                      <input
+                        id="new-email"
+                        type="email"
+                        required
+                        value={newEmailInput}
+                        onChange={(e) => setNewEmailInput(e.target.value)}
+                        placeholder="newname@example.edu"
+                        className="mt-1 block min-h-[44px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-base text-ink focus:border-board"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={submittingEmail}
+                      className="min-h-[44px] shrink-0 rounded-[2px] border border-ink bg-paper px-5 py-2 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
+                    >
+                      {submittingEmail ? 'Sending…' : 'Send confirmation link'}
+                    </button>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={submittingEmail}
-                    className="min-h-[44px] shrink-0 rounded-[2px] border border-ink bg-paper px-5 py-2 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
-                  >
-                    {submittingEmail ? 'Sending…' : 'Send confirmation link'}
-                  </button>
-                </div>
+                )}
               </form>
             </section>
 

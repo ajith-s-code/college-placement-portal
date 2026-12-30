@@ -1,5 +1,6 @@
 import { Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
   EmptyState,
@@ -57,6 +58,7 @@ interface ResultPreview {
 }
 
 export function OfficerResultsPage() {
+  const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [drives, setDrives] = useState<DriveOption[]>([]);
@@ -401,7 +403,14 @@ export function OfficerResultsPage() {
                       </div>
                     )}
 
-                    {preview.canConfirm && !confirmingSave && (
+                    {preview.canConfirm && config.demoMode && (
+                      <p className="border border-rule bg-surface-alt px-3 py-2 text-sm text-slate-muted">
+                        CSV preview is enabled, but confirming results imports is disabled in this
+                        demo.
+                      </p>
+                    )}
+
+                    {preview.canConfirm && !config.demoMode && !confirmingSave && (
                       <button
                         type="button"
                         onClick={() => setConfirmingSave(true)}
@@ -411,7 +420,7 @@ export function OfficerResultsPage() {
                       </button>
                     )}
 
-                    {preview.canConfirm && confirmingSave && (
+                    {preview.canConfirm && !config.demoMode && confirmingSave && (
                       <div className="flex flex-col gap-3 border border-amber bg-surface-alt px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-sm font-semibold text-ink">
                           Save {preview.matchedCount} results and notify affected students?

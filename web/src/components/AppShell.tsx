@@ -57,7 +57,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, config, logout } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -169,6 +169,22 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
+
+      {config.demoMode && (
+        <div
+          role="note"
+          className="border-b border-ink bg-amber px-4 py-2 text-center text-sm font-semibold text-ink"
+        >
+          Demo site — fake data only.{' '}
+          {!config.uploadsEnabled && !config.emailEnabled
+            ? 'File uploads and email are disabled.'
+            : !config.uploadsEnabled
+              ? 'File uploads are disabled.'
+              : !config.emailEnabled
+                ? 'Email sending is disabled.'
+                : 'Account changes are restricted.'}
+        </div>
+      )}
 
       <main
         id="main-content"

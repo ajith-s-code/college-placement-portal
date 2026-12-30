@@ -1,6 +1,7 @@
 import { ArrowLeft, Download, ExternalLink, Paperclip, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import { ErrorBanner, LoadingBoard, SuccessBanner } from '../components/FeedbackStates';
 import { RoundProgressLine, type RoundProgressItem } from '../components/RoundProgressLine';
@@ -50,6 +51,7 @@ interface DriveDetail {
 
 export function StudentDriveDetailPage() {
   const { driveId } = useParams<{ driveId: string }>();
+  const { config } = useAuth();
   const proofInputRef = useRef<HTMLInputElement | null>(null);
   const [drive, setDrive] = useState<DriveDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -432,19 +434,40 @@ export function StudentDriveDetailPage() {
                           </span>
                         )}
                       </p>
-                      {drive.canResubmit && drive.formStatus === 'submitted' && !showReplaceProof && (
-                        <button
-                          type="button"
-                          onClick={() => setShowReplaceProof(true)}
-                          className="inline-flex min-h-[36px] items-center rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-surface-alt"
-                        >
-                          Replace screenshot
-                        </button>
-                      )}
+                      {drive.canResubmit &&
+                        drive.formStatus === 'submitted' &&
+                        !showReplaceProof &&
+                        config.uploadsEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => setShowReplaceProof(true)}
+                            className="inline-flex min-h-[36px] items-center rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-surface-alt"
+                          >
+                            Replace screenshot
+                          </button>
+                        )}
                     </div>
                   )}
 
-                  {drive.canResubmit &&
+                  {drive.canResubmit && drive.formStatus !== 'confirmed' && !config.uploadsEnabled && (
+                    <div className="space-y-2 border-t border-rule pt-4">
+                      <p className="text-sm text-slate-muted">
+                        Screenshot uploads are disabled in this demo, so new company-form
+                        submissions are turned off.
+                      </p>
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[2px] border border-ink/40 bg-surface-alt px-5 py-2 text-sm font-semibold text-slate-muted opacity-70"
+                      >
+                        <Upload className="h-4 w-4" aria-hidden="true" />
+                        I have submitted
+                      </button>
+                    </div>
+                  )}
+
+                  {config.uploadsEnabled &&
+                    drive.canResubmit &&
                     drive.formStatus !== 'confirmed' &&
                     (drive.formStatus !== 'submitted' || showReplaceProof) && (
                       <form
