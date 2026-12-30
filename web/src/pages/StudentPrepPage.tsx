@@ -13,6 +13,7 @@ interface PrepMaterial {
   contentUrl: string;
   fileId: string | null;
   isFile: boolean;
+  isAllCourses?: boolean;
   createdAt: string;
 }
 
@@ -91,7 +92,7 @@ export function StudentPrepPage() {
             Preparation
           </h1>
           <p className="mt-1.5 text-sm text-slate-muted">
-            Aptitude, technical, and interview resources shared by the placement cell.
+            Common resources plus materials selected for your course.
           </p>
         </div>
 
@@ -193,6 +194,7 @@ export function StudentPrepPage() {
                         <h2 className="text-lg font-bold leading-snug text-ink">{item.title}</h2>
                         <p className="mt-0.5 text-xs font-semibold text-slate-muted">
                           {item.isFile ? 'Uploaded file' : 'Opens another website'}
+                          {item.isAllCourses === false ? ' · For your course' : ' · All courses'}
                         </p>
                       </div>
 

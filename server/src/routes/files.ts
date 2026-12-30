@@ -93,7 +93,42 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
         throw new AppError(403, 'You do not have permission to download this attachment.');
       }
     } else if (file.purpose === 'prep_material') {
-      // Any authenticated portal user with an active session & changed password may download.
+      if (authUser.role === 'admin' || authUser.role === 'super_admin') {
+        // Officers and Super Admins can download any preparation file.
+      } else if (authUser.role === 'student' || authUser.role === 'coordinator') {
+        const prepRes = await deps.db.query<{
+          id: string;
+          is_all_courses: boolean;
+          allowed_for_dept: boolean;
+        }>(
+          `SELECT
+             p.id::text AS id,
+             p.is_all_courses,
+             (
+               p.is_all_courses = TRUE
+               OR (
+                 $2::int IS NOT NULL
+                 AND EXISTS (
+                   SELECT 1 FROM prep_material_departments pmd
+                   WHERE pmd.prep_material_id = p.id AND pmd.department_id = $2::int
+                 )
+               )
+             ) AS allowed_for_dept
+           FROM prep_materials p
+           WHERE p.file_id = $1 AND p.deleted_at IS NULL
+           LIMIT 1`,
+          [file.id, authUser.departmentId],
+        );
+        const prep = prepRes.rows[0];
+        if (!prep) {
+          throw new AppError(404, 'Preparation file not found.');
+        }
+        if (!prep.allowed_for_dept) {
+          throw new AppError(403, 'You do not have permission to download this preparation file.');
+        }
+      } else {
+        throw new AppError(403, 'You do not have permission to download this file.');
+      }
     } else {
       throw new AppError(403, 'You do not have permission to download this file.');
     }

@@ -2,6 +2,10 @@ import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '../components/AppShell';
 import {
+  DepartmentStreamPicker,
+  type DepartmentOption,
+} from '../components/DepartmentStreamPicker';
+import {
   EmptyState,
   ErrorBanner,
   LoadingBoard,
@@ -10,6 +14,7 @@ import {
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { SuperAdminPlacementNav } from '../components/SuperAdminPlacementNav';
 import { ApiError, apiRequest } from '../lib/api';
+import { formatCourseStandalone } from '../lib/courses';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
 interface CompanyItem {
@@ -53,6 +58,8 @@ interface PrepItem {
   category: 'aptitude' | 'technical' | 'interview';
   contentUrl: string;
   isFile: boolean;
+  isAllCourses: boolean;
+  departments: Array<{ id: number; name: string; stream: 'aided' | 'unaided' }>;
 }
 
 interface Paginated<T> {
@@ -860,11 +867,31 @@ export function AdminResultsPage() {
   );
 }
 
+function formatPrepCourses(item: PrepItem): string {
+  if (item.isAllCourses) return 'All courses';
+  if (item.departments.length === 0) return 'Selected courses';
+  const names = item.departments.map((d) => formatCourseStandalone(d));
+  if (names.length <= 3) return names.join(', ');
+  return `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
+}
+
 export function AdminPrepPage() {
   const [items, setItems] = useState<PrepItem[]>([]);
+  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<'aptitude' | 'technical' | 'interview'>('aptitude');
   const [contentUrl, setContentUrl] = useState('');
+  const [isAllCourses, setIsAllCourses] = useState(true);
+  const [selectedDeptIds, setSelectedDeptIds] = useState<number[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCategory, setEditCategory] = useState<'aptitude' | 'technical' | 'interview'>(
+    'aptitude',
+  );
+  const [editUrl, setEditUrl] = useState('');
+  const [editIsFile, setEditIsFile] = useState(false);
+  const [editAllCourses, setEditAllCourses] = useState(true);
+  const [editDeptIds, setEditDeptIds] = useState<number[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -875,8 +902,12 @@ export function AdminPrepPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiRequest<Paginated<PrepItem>>('/api/prep?page=1&limit=100');
-      setItems(res.items);
+      const [prepRes, deptRes] = await Promise.all([
+        apiRequest<Paginated<PrepItem>>('/api/prep?page=1&limit=100'),
+        apiRequest<{ items: DepartmentOption[] }>('/api/officer/departments'),
+      ]);
+      setItems(prepRes.items);
+      setDepartments(deptRes.items);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load preparation materials.');
     } finally {
@@ -892,6 +923,10 @@ export function AdminPrepPage() {
     event.preventDefault();
     setError(null);
     setSuccess(null);
+    if (!isAllCourses && selectedDeptIds.length === 0) {
+      setError('Select at least one course, or choose All courses.');
+      return;
+    }
     setSaving(true);
     try {
       await apiRequest('/api/prep', {
@@ -900,14 +935,58 @@ export function AdminPrepPage() {
           title: title.trim(),
           category,
           contentUrl: contentUrl.trim(),
+          isAllCourses,
+          departmentIds: isAllCourses ? [] : selectedDeptIds,
         }),
       });
       setTitle('');
       setContentUrl('');
+      setIsAllCourses(true);
+      setSelectedDeptIds([]);
       await loadPrep();
       setSuccess('Preparation material added.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not add material.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (item: PrepItem) => {
+    setConfirmDeleteId(null);
+    setEditingId(item.id);
+    setEditTitle(item.title);
+    setEditCategory(item.category);
+    setEditUrl(item.isFile ? '' : item.contentUrl);
+    setEditIsFile(item.isFile);
+    setEditAllCourses(item.isAllCourses);
+    setEditDeptIds(item.departments.map((d) => d.id));
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    setError(null);
+    setSuccess(null);
+    if (!editAllCourses && editDeptIds.length === 0) {
+      setError('Select at least one course, or choose All courses.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiRequest(`/api/prep/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title: editTitle.trim(),
+          category: editCategory,
+          ...(editIsFile ? {} : { contentUrl: editUrl.trim() }),
+          isAllCourses: editAllCourses,
+          departmentIds: editAllCourses ? [] : editDeptIds,
+        }),
+      });
+      setEditingId(null);
+      await loadPrep();
+      setSuccess('Preparation material updated.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update material.');
     } finally {
       setSaving(false);
     }
@@ -934,7 +1013,9 @@ export function AdminPrepPage() {
       <div className="space-y-6">
         <div className="border-b-2 border-ink pb-3">
           <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">Placement</h1>
-          <p className="mt-1.5 text-sm text-slate-muted">Manage preparation resources.</p>
+          <p className="mt-1.5 text-sm text-slate-muted">
+            Manage preparation resources for all courses or selected courses.
+          </p>
         </div>
 
         <SuperAdminPlacementNav />
@@ -984,6 +1065,41 @@ export function AdminPrepPage() {
               />
             </label>
           </div>
+
+          <div className="space-y-3 border-t border-rule pt-3">
+            <div className="inline-flex border border-ink">
+              <button
+                type="button"
+                aria-pressed={isAllCourses}
+                onClick={() => setIsAllCourses(true)}
+                className={`min-h-[38px] border-r border-ink px-3.5 text-sm font-semibold ${
+                  isAllCourses ? 'bg-board text-paper' : 'bg-paper text-ink'
+                }`}
+              >
+                All courses
+              </button>
+              <button
+                type="button"
+                aria-pressed={!isAllCourses}
+                onClick={() => setIsAllCourses(false)}
+                className={`min-h-[38px] px-3.5 text-sm font-semibold ${
+                  !isAllCourses ? 'bg-board text-paper' : 'bg-paper text-ink'
+                }`}
+              >
+                Selected courses
+              </button>
+            </div>
+
+            {!isAllCourses && (
+              <DepartmentStreamPicker
+                heading="Assign to courses"
+                departments={departments}
+                selectedIds={selectedDeptIds}
+                onChange={setSelectedDeptIds}
+              />
+            )}
+          </div>
+
           <button
             type="submit"
             disabled={saving}
@@ -1004,18 +1120,126 @@ export function AdminPrepPage() {
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h3 className="text-base font-bold text-ink">{item.title}</h3>
-                    <p className="text-xs font-semibold capitalize text-slate-muted">
-                      {item.category}
+                    <p className="text-xs font-semibold text-slate-muted">
+                      <span className="capitalize">{item.category}</span> ·{' '}
+                      <span className="text-ink">{formatPrepCourses(item)}</span>
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(item.id)}
-                    className="min-h-[38px] w-fit rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => (editingId === item.id ? setEditingId(null) : startEdit(item))}
+                      className="min-h-[38px] w-fit rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
+                    >
+                      {editingId === item.id ? 'Close' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(null);
+                        setConfirmDeleteId(item.id);
+                      }}
+                      className="min-h-[38px] w-fit rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
+
+                {editingId === item.id && (
+                  <div className="space-y-3 border-t border-rule pt-3">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-ink">Title</span>
+                        <input
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="min-h-[38px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-ink">Category</span>
+                        <select
+                          value={editCategory}
+                          onChange={(e) =>
+                            setEditCategory(
+                              e.target.value as 'aptitude' | 'technical' | 'interview',
+                            )
+                          }
+                          className="min-h-[38px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
+                        >
+                          <option value="aptitude">Aptitude</option>
+                          <option value="technical">Technical</option>
+                          <option value="interview">Interview</option>
+                        </select>
+                      </label>
+                      {!editIsFile && (
+                        <label className="block space-y-1">
+                          <span className="text-xs font-semibold text-ink">Link (https://)</span>
+                          <input
+                            type="url"
+                            value={editUrl}
+                            onChange={(e) => setEditUrl(e.target.value)}
+                            className="min-h-[38px] w-full rounded-[2px] border border-ink bg-paper px-3 text-sm text-ink"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="inline-flex border border-ink">
+                        <button
+                          type="button"
+                          aria-pressed={editAllCourses}
+                          onClick={() => setEditAllCourses(true)}
+                          className={`min-h-[34px] border-r border-ink px-3 text-xs font-semibold ${
+                            editAllCourses ? 'bg-board text-paper' : 'bg-paper text-ink'
+                          }`}
+                        >
+                          All courses
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!editAllCourses}
+                          onClick={() => setEditAllCourses(false)}
+                          className={`min-h-[34px] px-3 text-xs font-semibold ${
+                            !editAllCourses ? 'bg-board text-paper' : 'bg-paper text-ink'
+                          }`}
+                        >
+                          Selected courses
+                        </button>
+                      </div>
+
+                      {!editAllCourses && (
+                        <DepartmentStreamPicker
+                          heading="Assign to courses"
+                          departments={departments}
+                          selectedIds={editDeptIds}
+                          onChange={setEditDeptIds}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleSaveEdit(item.id)}
+                        className="min-h-[38px] rounded-[2px] bg-board px-3.5 py-1 text-sm font-semibold text-paper disabled:opacity-60"
+                      >
+                        {saving ? 'Saving…' : 'Save changes'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3.5 py-1 text-sm font-semibold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {confirmDeleteId === item.id && (
                   <div className="flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">

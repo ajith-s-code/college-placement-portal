@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 016 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 017 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -63,12 +63,13 @@ describe('migrations', () => {
       '014_soft_deletes_and_immutable_audit.sql',
       '015_optional_cgpa_and_remove_drive_min_cgpa.sql',
       '016_company_form_tracking.sql',
+      '017_prep_material_courses.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(16);
+    expect(second.skipped).toHaveLength(17);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -122,7 +123,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(16);
+    expect(result.applied).toHaveLength(17);
   });
 
   it('enforces append-only audit_log and (lower(course name), stream) uniqueness on active departments', async () => {
@@ -763,7 +764,7 @@ describe('bootstrap and fake seed data', () => {
     expect(run1.companies).toBe(6);
     expect(run1.drives).toBe(6);
     expect(run1.applications).toBe(8);
-    expect(run1.prepMaterials).toBe(6);
+    expect(run1.prepMaterials).toBe(48);
 
     // Second run creates zero duplicates
     const run2 = await seedFakeData(db, testPasswords);

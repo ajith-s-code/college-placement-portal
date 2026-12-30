@@ -1,4 +1,5 @@
 import { hashPassword } from './bootstrap.js';
+import { syncCuratedPrepLinks } from './prepLinks.js';
 import type { DbClient, DbPool } from './types.js';
 
 export type DepartmentStream = 'aided' | 'unaided';
@@ -570,57 +571,8 @@ export async function seedFakeData(
       );
     }
 
-    // 8. Preparation materials across all 3 categories
-    const prepRows: ReadonlyArray<{
-      title: string;
-      category: 'aptitude' | 'technical' | 'interview';
-      url: string;
-    }> = [
-      {
-        title: 'Quantitative Aptitude Formula Sheet (Fake)',
-        category: 'aptitude',
-        url: 'https://prep.example/aptitude-formulas',
-      },
-      {
-        title: 'Logical Reasoning Practice Set 1 (Fake)',
-        category: 'aptitude',
-        url: 'https://prep.example/logical-set-1',
-      },
-      {
-        title: 'Core Data Structures Revision Guide (Fake)',
-        category: 'technical',
-        url: 'https://prep.example/dsa-revision',
-      },
-      {
-        title: 'SQL Joins and Indexing Workbook (Fake)',
-        category: 'technical',
-        url: 'https://prep.example/sql-workbook',
-      },
-      {
-        title: 'Behavioral Interview STAR Worksheet (Fake)',
-        category: 'interview',
-        url: 'https://prep.example/star-worksheet',
-      },
-      {
-        title: 'Mock Technical Interview Checklist (Fake)',
-        category: 'interview',
-        url: 'https://prep.example/mock-checklist',
-      },
-    ];
-
-    for (const item of prepRows) {
-      const exists = await client.query<{ id: string }>(
-        'SELECT id::text AS id FROM prep_materials WHERE title = $1 AND category = $2::prep_category',
-        [item.title, item.category],
-      );
-      if (!exists.rows[0]) {
-        await client.query(
-          `INSERT INTO prep_materials (title, category, content_url, uploaded_by)
-           VALUES ($1, $2::prep_category, $3, $4)`,
-          [item.title, item.category, item.url, officer1Id],
-        );
-      }
-    }
+    // 8. Curated course-wise preparation materials across all 3 categories
+    await syncCuratedPrepLinks(client, officer1Id, deptIdsByCode);
 
     const counts = await client.query<{
       departments: string;

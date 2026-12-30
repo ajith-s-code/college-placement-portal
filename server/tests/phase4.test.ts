@@ -607,7 +607,8 @@ describe('preparation materials CRUD and search', () => {
     ).toBe(200);
     expect((await stu.agent.get('/api/prep?q=formulas')).body.items).toHaveLength(0);
     expect((await stu.agent.get(`/api/prep/${fileRes.body.material.id}`)).status).toBe(404);
-    expect((await stu.agent.get(`/api/files/${prepFileId}`)).status).toBe(200);
+    expect((await stu.agent.get(`/api/files/${prepFileId}`)).status).toBe(404);
+    expect((await off.agent.get(`/api/files/${prepFileId}`)).status).toBe(200);
   });
 });
 

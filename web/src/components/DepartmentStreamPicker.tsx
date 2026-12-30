@@ -2,7 +2,7 @@ import { formatCourseInGroup } from '../lib/courses';
 
 export interface DepartmentOption {
   id: number;
-  code: string;
+  code?: string;
   name: string;
   stream: 'aided' | 'unaided';
 }
@@ -11,6 +11,7 @@ export interface DepartmentStreamPickerProps {
   departments: DepartmentOption[];
   selectedIds: number[];
   onChange: (nextIds: number[]) => void;
+  heading?: string;
 }
 
 function StreamGroup({
@@ -76,6 +77,7 @@ export function DepartmentStreamPicker({
   departments,
   selectedIds,
   onChange,
+  heading = 'Eligible courses',
 }: DepartmentStreamPickerProps) {
   const aided = departments.filter((d) => d.stream === 'aided');
   const unaided = departments.filter((d) => d.stream === 'unaided');
@@ -100,7 +102,7 @@ export function DepartmentStreamPicker({
   return (
     <div className="space-y-3">
       <p className="text-sm font-semibold text-ink">
-        Eligible courses ({selectedIds.length} selected)
+        {heading} ({selectedIds.length} selected)
       </p>
       <StreamGroup
         label="Aided"
