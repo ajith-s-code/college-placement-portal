@@ -110,9 +110,11 @@ describe('Course-wise preparation UI', () => {
     });
   });
 
-  it('StudentPrepPage distinguishes All courses and For your course resources', async () => {
+  it('StudentPrepPage groups resources under For your course first, then For all courses, keeping tabs, search, and pagination working', async () => {
+    const requestedUrls: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
+      requestedUrls.push(url);
       if (url.includes('/api/auth/me')) {
         return jsonRes({
           user: {
@@ -127,30 +129,44 @@ describe('Course-wise preparation UI', () => {
         });
       }
       if (url.startsWith('/api/prep')) {
+        const isPage2 = url.includes('page=2');
         return jsonRes({
-          items: [
-            {
-              id: '1',
-              title: 'Quantitative Aptitude Practice (IndiaBIX)',
-              category: 'aptitude',
-              contentUrl: 'https://www.indiabix.com/aptitude/questions-and-answers/',
-              fileId: null,
-              isFile: false,
-              isAllCourses: true,
-              createdAt: '2026-12-30T00:00:00Z',
-            },
-            {
-              id: '2',
-              title: 'Harvard CS50x — Intro to Computer Science (Full course)',
-              category: 'technical',
-              contentUrl: 'https://cs50.harvard.edu/x/',
-              fileId: null,
-              isFile: false,
-              isAllCourses: false,
-              createdAt: '2026-12-30T00:00:00Z',
-            },
-          ],
-          pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
+          items: isPage2
+            ? [
+                {
+                  id: '3',
+                  title: 'HR Interview Questions and Answers (IndiaBIX)',
+                  category: 'interview',
+                  contentUrl: 'https://www.indiabix.com/hr-interview/questions-and-answers/',
+                  fileId: null,
+                  isFile: false,
+                  isAllCourses: true,
+                  createdAt: '2026-12-30T00:00:00Z',
+                },
+              ]
+            : [
+                {
+                  id: '2',
+                  title: 'Harvard CS50x — Intro to Computer Science (Full course)',
+                  category: 'technical',
+                  contentUrl: 'https://cs50.harvard.edu/x/',
+                  fileId: null,
+                  isFile: false,
+                  isAllCourses: false,
+                  createdAt: '2026-12-30T00:00:00Z',
+                },
+                {
+                  id: '1',
+                  title: 'Quantitative Aptitude Practice (IndiaBIX)',
+                  category: 'aptitude',
+                  contentUrl: 'https://www.indiabix.com/aptitude/questions-and-answers/',
+                  fileId: null,
+                  isFile: false,
+                  isAllCourses: true,
+                  createdAt: '2026-12-30T00:00:00Z',
+                },
+              ],
+          pagination: { page: isPage2 ? 2 : 1, limit: 20, total: 3, totalPages: 2 },
         });
       }
       return jsonRes({}, 404);
@@ -164,8 +180,39 @@ describe('Course-wise preparation UI', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Quantitative Aptitude Practice (IndiaBIX)')).toBeInTheDocument();
-    expect(screen.getByText(/· All courses/)).toBeInTheDocument();
-    expect(screen.getByText(/· For your course/)).toBeInTheDocument();
+    const courseHeading = await screen.findByRole('heading', { name: 'For your course' });
+    const allHeading = screen.getByRole('heading', { name: 'For all courses' });
+    expect(courseHeading.compareDocumentPosition(allHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(
+      screen.getByText('Harvard CS50x — Intro to Computer Science (Full course)'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Quantitative Aptitude Practice (IndiaBIX)')).toBeInTheDocument();
+
+    // Pagination still works
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(
+      await screen.findByText('HR Interview Questions and Answers (IndiaBIX)'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'For your course' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'For all courses' })).toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true);
+
+    // Switching category resets back to page 1
+    fireEvent.click(screen.getByRole('button', { name: 'Technical' }));
+    await waitFor(() => {
+      expect(
+        requestedUrls.some((u) => u.includes('page=1') && u.includes('category=technical')),
+      ).toBe(true);
+    });
+
+    // Searching resets back to page 1 with query
+    fireEvent.change(screen.getByLabelText(/search preparation resources/i), {
+      target: { value: 'cs50' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('page=1') && u.includes('q=cs50'))).toBe(true);
+    });
   });
 });

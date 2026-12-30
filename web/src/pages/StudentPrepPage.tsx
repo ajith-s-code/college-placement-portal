@@ -175,60 +175,86 @@ export function StudentPrepPage() {
                 }
               />
             ) : (
-              <div className="border border-ink bg-paper">
-                <div
-                  aria-hidden="true"
-                  className="font-board hidden grid-cols-[1fr_7.5rem_9rem] items-center gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
-                >
-                  <span>Resource</span>
-                  <span>Category</span>
-                  <span className="text-right">Access</span>
-                </div>
-                <ul className="divide-y divide-rule">
-                  {data.items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex flex-col gap-3 px-4 py-4 md:grid md:grid-cols-[1fr_7.5rem_9rem] md:items-center md:gap-4"
-                    >
-                      <div className="min-w-0">
-                        <h2 className="text-lg font-bold leading-snug text-ink">{item.title}</h2>
-                        <p className="mt-0.5 text-xs font-semibold text-slate-muted">
-                          {item.isFile ? 'Uploaded file' : 'Opens another website'}
-                          {item.isAllCourses === false ? ' · For your course' : ' · All courses'}
-                        </p>
-                      </div>
+              <div className="space-y-6">
+                {[
+                  {
+                    key: 'course',
+                    heading: 'For your course',
+                    items: data.items.filter((item) => item.isAllCourses === false),
+                  },
+                  {
+                    key: 'all',
+                    heading: 'For all courses',
+                    items: data.items.filter((item) => item.isAllCourses !== false),
+                  },
+                ]
+                  .filter((group) => group.items.length > 0)
+                  .map((group) => (
+                    <section key={group.key} aria-labelledby={`prep-group-${group.key}`} className="space-y-2">
+                      <h2
+                        id={`prep-group-${group.key}`}
+                        className="font-board text-2xl font-bold text-ink"
+                      >
+                        {group.heading}
+                      </h2>
+                      <div className="border border-ink bg-paper">
+                        <div
+                          aria-hidden="true"
+                          className="font-board hidden grid-cols-[1fr_7.5rem_9rem] items-center gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
+                        >
+                          <span>Resource</span>
+                          <span>Category</span>
+                          <span className="text-right">Access</span>
+                        </div>
+                        <ul className="divide-y divide-rule">
+                          {group.items.map((item) => (
+                            <li
+                              key={item.id}
+                              className="flex flex-col gap-3 px-4 py-4 md:grid md:grid-cols-[1fr_7.5rem_9rem] md:items-center md:gap-4"
+                            >
+                              <div className="min-w-0">
+                                <h3 className="text-lg font-bold leading-snug text-ink">
+                                  {item.title}
+                                </h3>
+                                <p className="mt-0.5 text-xs font-semibold text-slate-muted">
+                                  {item.isFile ? 'Uploaded file' : 'Opens another website'}
+                                </p>
+                              </div>
 
-                      <div>
-                        <span className="inline-flex rounded-[2px] border border-rule bg-surface-alt px-2.5 py-1 text-xs font-semibold text-ink">
-                          {CATEGORY_LABELS[item.category]}
-                        </span>
-                      </div>
+                              <div>
+                                <span className="inline-flex rounded-[2px] border border-rule bg-surface-alt px-2.5 py-1 text-xs font-semibold text-ink">
+                                  {CATEGORY_LABELS[item.category]}
+                                </span>
+                              </div>
 
-                      <div className="md:flex md:justify-end">
-                        {item.isFile ? (
-                          <a
-                            href={item.contentUrl}
-                            download
-                            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt md:w-auto"
-                          >
-                            <Download className="h-4 w-4" aria-hidden="true" />
-                            Download
-                          </a>
-                        ) : (
-                          <a
-                            href={item.contentUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[2px] bg-board px-3 py-1.5 text-sm font-semibold text-paper hover:bg-ink md:w-auto"
-                          >
-                            Open link
-                            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                          </a>
-                        )}
+                              <div className="md:flex md:justify-end">
+                                {item.isFile ? (
+                                  <a
+                                    href={item.contentUrl}
+                                    download
+                                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt md:w-auto"
+                                  >
+                                    <Download className="h-4 w-4" aria-hidden="true" />
+                                    Download
+                                  </a>
+                                ) : (
+                                  <a
+                                    href={item.contentUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[2px] bg-board px-3 py-1.5 text-sm font-semibold text-paper hover:bg-ink md:w-auto"
+                                  >
+                                    Open link
+                                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                                  </a>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                    </li>
+                    </section>
                   ))}
-                </ul>
               </div>
             )}
 

@@ -250,7 +250,16 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
          p.created_at::text AS created_at
        FROM prep_materials p
        ${whereClause}
-       ORDER BY p.is_all_courses DESC, p.created_at DESC, p.id DESC
+       ORDER BY
+         p.is_all_courses ASC,
+         CASE p.category
+           WHEN 'aptitude' THEN 1
+           WHEN 'technical' THEN 2
+           WHEN 'interview' THEN 3
+           ELSE 4
+         END ASC,
+         lower(p.title) ASC,
+         p.id ASC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values,
     );

@@ -325,4 +325,68 @@ describe('Course-wise preparation materials', () => {
     expect(cdfTitles).toContain('Garment Lifecycle and Fashion Shows');
     expect(cdfTitles).toContain('How to Build a Fashion Portfolio (RMIT University)');
   });
+
+  it('orders course-specific materials before common ones, sorted by category and title across pagination', async () => {
+    const { deptIdsByCode, login } = await setupWorld();
+    const officer = await login('officer@fake.edu');
+    const csStudent = await login('cs@fake.edu');
+    const uCsId = deptIdsByCode.get('U-CS')!;
+
+    const addLink = async (
+      title: string,
+      category: 'aptitude' | 'technical' | 'interview',
+      isAllCourses: boolean,
+    ) => {
+      const res = await officer.agent
+        .post('/api/prep')
+        .set('x-csrf-token', officer.csrf)
+        .send({
+          title,
+          category,
+          contentUrl: `https://example.edu/${encodeURIComponent(title.toLowerCase())}`,
+          isAllCourses,
+          departmentIds: isAllCourses ? [] : [uCsId],
+        });
+      expect(res.status).toBe(201);
+    };
+
+    // Intentionally insert out of order
+    await addLink('Zeta Common Interview', 'interview', true);
+    await addLink('Alpha Common Aptitude', 'aptitude', true);
+    await addLink('Beta Common Technical', 'technical', true);
+    await addLink('Zeta Course Technical', 'technical', false);
+    await addLink('Alpha Course Technical', 'technical', false);
+    await addLink('Course Aptitude Pack', 'aptitude', false);
+    await addLink('Course Interview Tips', 'interview', false);
+
+    // Page 1 (limit 4) should contain all 4 course-specific items ordered by category (aptitude, technical, interview) then title
+    const page1 = await csStudent.agent.get('/api/prep?page=1&limit=4');
+    expect(page1.status).toBe(200);
+    expect(page1.body.items.map((i: { title: string }) => i.title)).toEqual([
+      'Course Aptitude Pack',
+      'Alpha Course Technical',
+      'Zeta Course Technical',
+      'Course Interview Tips',
+    ]);
+    expect(page1.body.items.every((i: { isAllCourses: boolean }) => i.isAllCourses === false)).toBe(true);
+
+    // Page 2 (limit 4) should contain all 3 common items ordered by category then title
+    const page2 = await csStudent.agent.get('/api/prep?page=2&limit=4');
+    expect(page2.status).toBe(200);
+    expect(page2.body.items.map((i: { title: string }) => i.title)).toEqual([
+      'Alpha Common Aptitude',
+      'Beta Common Technical',
+      'Zeta Common Interview',
+    ]);
+    expect(page2.body.items.every((i: { isAllCourses: boolean }) => i.isAllCourses === true)).toBe(true);
+
+    // Category tab and search preserve the same grouping and order
+    const techSearch = await csStudent.agent.get('/api/prep?category=technical&q=technical');
+    expect(techSearch.status).toBe(200);
+    expect(techSearch.body.items.map((i: { title: string }) => i.title)).toEqual([
+      'Alpha Course Technical',
+      'Zeta Course Technical',
+      'Beta Common Technical',
+    ]);
+  });
 });
