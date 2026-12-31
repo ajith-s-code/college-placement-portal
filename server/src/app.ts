@@ -74,6 +74,19 @@ export interface CreateAppOptions {
         | 'CLAMAV_TIMEOUT_MS'
         | 'CRON_SECRET'
         | 'MAX_DRIVE_IMAGE_BYTES'
+        | 'RATE_LIMIT_LOGIN_IP_MAX'
+        | 'RATE_LIMIT_LOGIN_ACCOUNT_MAX'
+        | 'RATE_LIMIT_LOGIN_WINDOW_MINUTES'
+        | 'RATE_LIMIT_RESET_IP_MAX'
+        | 'RATE_LIMIT_RESET_ACCOUNT_MAX'
+        | 'RATE_LIMIT_RESET_WINDOW_MINUTES'
+        | 'RATE_LIMIT_MFA_IP_MAX'
+        | 'RATE_LIMIT_MFA_USER_MAX'
+        | 'RATE_LIMIT_MFA_WINDOW_MINUTES'
+        | 'RATE_LIMIT_TOKEN_MAX'
+        | 'RATE_LIMIT_TOKEN_WINDOW_MINUTES'
+        | 'RATE_LIMIT_API_MAX'
+        | 'RATE_LIMIT_API_WINDOW_MINUTES'
       >
     >;
   mailer?: Mailer;
@@ -104,7 +117,43 @@ export function createApp(options: CreateAppOptions): Express {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
-  const rateLimiters = createRateLimiters(options.rateLimits, db);
+  const envRateLimits: RateLimitConfig = {
+    loginMax: env.RATE_LIMIT_LOGIN_IP_MAX,
+    loginAccountMax: env.RATE_LIMIT_LOGIN_ACCOUNT_MAX,
+    loginWindowMs:
+      env.RATE_LIMIT_LOGIN_WINDOW_MINUTES !== undefined
+        ? env.RATE_LIMIT_LOGIN_WINDOW_MINUTES * 60 * 1000
+        : undefined,
+    resetMax: env.RATE_LIMIT_RESET_IP_MAX,
+    resetAccountMax: env.RATE_LIMIT_RESET_ACCOUNT_MAX,
+    resetWindowMs:
+      env.RATE_LIMIT_RESET_WINDOW_MINUTES !== undefined
+        ? env.RATE_LIMIT_RESET_WINDOW_MINUTES * 60 * 1000
+        : undefined,
+    mfaIpMax: env.RATE_LIMIT_MFA_IP_MAX,
+    mfaUserMax: env.RATE_LIMIT_MFA_USER_MAX,
+    mfaWindowMs:
+      env.RATE_LIMIT_MFA_WINDOW_MINUTES !== undefined
+        ? env.RATE_LIMIT_MFA_WINDOW_MINUTES * 60 * 1000
+        : undefined,
+    tokenMax: env.RATE_LIMIT_TOKEN_MAX,
+    tokenWindowMs:
+      env.RATE_LIMIT_TOKEN_WINDOW_MINUTES !== undefined
+        ? env.RATE_LIMIT_TOKEN_WINDOW_MINUTES * 60 * 1000
+        : undefined,
+    apiMax: env.RATE_LIMIT_API_MAX,
+    apiWindowMs:
+      env.RATE_LIMIT_API_WINDOW_MINUTES !== undefined
+        ? env.RATE_LIMIT_API_WINDOW_MINUTES * 60 * 1000
+        : undefined,
+  };
+  const rateLimiters = createRateLimiters(
+    {
+      ...Object.fromEntries(Object.entries(envRateLimits).filter(([, v]) => v !== undefined)),
+      ...options.rateLimits,
+    },
+    db,
+  );
   const mailer =
     options.mailer ??
     createMailer({

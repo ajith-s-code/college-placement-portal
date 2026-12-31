@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createApp, type CreateAppOptions } from '../src/app.js';
 import { cleanupExpiredAuthRecords } from '../src/auth/cleanup.js';
 import { hashPassword } from '../src/auth/crypto.js';
+import { serverEnvSchema } from '../src/config/env.js';
+import { DEFAULT_RATE_LIMITS } from '../src/middleware/rateLimit.js';
 import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
 import { TEST_MFA_KEY, generateTotpCode } from './helpers/mfa.js';
@@ -218,5 +220,36 @@ describe('PostgreSQL-backed rate limits (shared across instances, hashed keys, f
       .send({ email: 'alice@fake.edu', turnstileToken: 'ok' });
     expect(resetRes.status).toBe(503);
     expect(resetRes.body.code).toBe('rate_limit_unavailable');
+  });
+
+  it('defaults per-IP login limit to 600 / 15 min and applies environment overrides', async () => {
+    expect(DEFAULT_RATE_LIMITS.loginIpMax).toBe(600);
+    expect(DEFAULT_RATE_LIMITS.loginAccountMax).toBe(10);
+    expect(DEFAULT_RATE_LIMITS.loginWindowMs).toBe(15 * 60 * 1000);
+
+    const parsed = serverEnvSchema.parse({
+      DATABASE_URL: 'postgres://localhost/ignored',
+      RATE_LIMIT_LOGIN_IP_MAX: '2',
+      RATE_LIMIT_LOGIN_ACCOUNT_MAX: '9',
+    });
+    expect(parsed.RATE_LIMIT_LOGIN_IP_MAX).toBe(2);
+    expect(parsed.RATE_LIMIT_LOGIN_ACCOUNT_MAX).toBe(9);
+
+    const defaults = serverEnvSchema.parse({ DATABASE_URL: 'postgres://localhost/ignored' });
+    expect(defaults.RATE_LIMIT_LOGIN_IP_MAX).toBe(600);
+    expect(defaults.RATE_LIMIT_LOGIN_ACCOUNT_MAX).toBe(10);
+
+    const db = await createMigratedTestDb();
+    openDbs.push(db);
+    const app = createApp({
+      db,
+      env: { ...buildEnv(), RATE_LIMIT_LOGIN_IP_MAX: 2, RATE_LIMIT_LOGIN_ACCOUNT_MAX: 9 },
+      mailer: createMailer({ mode: 'memory', from: 'Test <noreply@example.edu>' }),
+      verifyTurnstile: async () => ({ success: true }),
+    });
+
+    expect((await request(app).post('/api/auth/login').send({ email: 'u1@fake.edu', password: 'pw', turnstileToken: 'ok' })).status).toBe(401);
+    expect((await request(app).post('/api/auth/login').send({ email: 'u2@fake.edu', password: 'pw', turnstileToken: 'ok' })).status).toBe(401);
+    expect((await request(app).post('/api/auth/login').send({ email: 'u3@fake.edu', password: 'pw', turnstileToken: 'ok' })).status).toBe(429);
   });
 });

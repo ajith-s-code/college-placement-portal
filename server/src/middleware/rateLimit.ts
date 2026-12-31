@@ -9,7 +9,7 @@ import {
 
 export const DEFAULT_RATE_LIMITS = {
   // Campus Wi-Fi friendly: ~25 courses sharing NAT public IPs.
-  loginIpMax: 120,
+  loginIpMax: 600,
   loginAccountMax: 10,
   loginWindowMs: 15 * 60 * 1000,
 
