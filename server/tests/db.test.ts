@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 019 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 020 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -66,12 +66,13 @@ describe('migrations', () => {
       '017_prep_material_courses.sql',
       '018_drive_details_images_and_next_steps.sql',
       '019_mfa_totp.sql',
+      '020_rate_limit_buckets.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(19);
+    expect(second.skipped).toHaveLength(20);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -125,7 +126,7 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(19);
+    expect(result.applied).toHaveLength(20);
   });
 
   it('revokes existing Officer and Super Admin sessions during migration 019 while keeping student and coordinator sessions active', async () => {
@@ -135,7 +136,7 @@ describe('migrations', () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'mig019-test-'));
     try {
       const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
-      for (const f of files.filter((x) => !x.startsWith('019_'))) {
+      for (const f of files.filter((x) => !x.startsWith('019_') && !x.startsWith('020_'))) {
         await cp(join(dir, f), join(tempDir, f));
       }
       await runMigrations(db, tempDir);

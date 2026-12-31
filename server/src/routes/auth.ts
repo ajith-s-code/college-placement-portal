@@ -340,7 +340,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     });
   });
 
-  router.post('/mfa/setup/confirm', requireAuth, deps.rateLimiters.tokenConsume, async (req, res) => {
+  router.post('/mfa/setup/confirm', requireAuth, deps.rateLimiters.mfaVerify, async (req, res) => {
     const auth = req.auth!;
     if (auth.user.role !== 'admin' && auth.user.role !== 'super_admin') {
       throw new AppError(403, 'Two-step login is only used for Placement Officers and Super Admins.');
@@ -485,7 +485,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     });
   });
 
-  router.post('/mfa/verify', requireAuth, deps.rateLimiters.tokenConsume, async (req, res) => {
+  router.post('/mfa/verify', requireAuth, deps.rateLimiters.mfaVerify, async (req, res) => {
     const auth = req.auth!;
     const input = mfaVerifySchema.parse(req.body);
     const mfaKey = getMfaKey();
@@ -670,7 +670,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   router.post(
     '/mfa/recovery-codes/regenerate',
     requireAuth,
-    deps.rateLimiters.tokenConsume,
+    deps.rateLimiters.mfaVerify,
     async (req, res) => {
       const auth = req.auth!;
       if (!auth.mfaVerified) {

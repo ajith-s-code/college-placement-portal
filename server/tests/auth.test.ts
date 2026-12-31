@@ -474,7 +474,7 @@ describe('activation and password reset links', () => {
     );
 
     const result = await cleanupExpiredAuthRecords(db);
-    expect(result).toEqual({ deletedSessions: 2, deletedTokens: 2 });
+    expect(result).toEqual({ deletedSessions: 2, deletedTokens: 2, deletedRateLimits: 0 });
 
     const leftSessions = await db.query<{ id: string }>('SELECT id FROM sessions ORDER BY id');
     expect(leftSessions.rows.map((r) => r.id)).toEqual(['sess_active', 'sess_recent_revoked']);

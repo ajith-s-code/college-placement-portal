@@ -104,7 +104,7 @@ export function createApp(options: CreateAppOptions): Express {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
-  const rateLimiters = createRateLimiters(options.rateLimits);
+  const rateLimiters = createRateLimiters(options.rateLimits, db);
   const mailer =
     options.mailer ??
     createMailer({
