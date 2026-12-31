@@ -23,7 +23,9 @@ Internet (HTTPS :443)
        - Connects to local or managed PostgreSQL 16
 ```
 
-> **Note on scaling:** Rate limiting currently uses in-memory storage inside the Node process. If you ever run more than one API instance behind a load balancer, replace the default store in `server/src/middleware/rateLimit.ts` with Redis or PostgreSQL before scaling out.
+> **Note on scaling and rate limits:**
+> - **Shared in PostgreSQL (`rate_limit_buckets`, hashed keys, fail-closed `503`):** Login (`RATE_LIMIT_LOGIN_IP_MAX=600`, `RATE_LIMIT_LOGIN_ACCOUNT_MAX=10` per `15 min`), password reset requests (`RATE_LIMIT_RESET_IP_MAX=30`, `RATE_LIMIT_RESET_ACCOUNT_MAX=5` per `15 min`), and two-step code checks (`RATE_LIMIT_MFA_IP_MAX=60`, `RATE_LIMIT_MFA_USER_MAX=10` per `15 min`).
+> - **In-memory per Node process (NOT shared between server copies):** General API limit (`RATE_LIMIT_API_MAX=3000` per `1 min`) and link/token consume limit (`RATE_LIMIT_TOKEN_MAX=600` per `15 min`). All defaults are sized for campus Wi-Fi NAT and can be tuned via `.env`.
 
 ---
 

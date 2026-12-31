@@ -21,10 +21,10 @@ export const DEFAULT_RATE_LIMITS = {
   mfaUserMax: 10,
   mfaWindowMs: 15 * 60 * 1000,
 
-  tokenMax: 20,
+  tokenMax: 600,
   tokenWindowMs: 15 * 60 * 1000,
 
-  apiMax: 200,
+  apiMax: 3000,
   apiWindowMs: 60 * 1000,
 } as const;
 

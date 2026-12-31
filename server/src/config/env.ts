@@ -84,9 +84,9 @@ export const serverEnvSchema = z.object({
   RATE_LIMIT_MFA_IP_MAX: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_MFA_USER_MAX: z.coerce.number().int().positive().default(10),
   RATE_LIMIT_MFA_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
-  RATE_LIMIT_TOKEN_MAX: z.coerce.number().int().positive().default(20),
+  RATE_LIMIT_TOKEN_MAX: z.coerce.number().int().positive().default(600),
   RATE_LIMIT_TOKEN_WINDOW_MINUTES: z.coerce.number().int().positive().default(15),
-  RATE_LIMIT_API_MAX: z.coerce.number().int().positive().default(200),
+  RATE_LIMIT_API_MAX: z.coerce.number().int().positive().default(3000),
   RATE_LIMIT_API_WINDOW_MINUTES: z.coerce.number().int().positive().default(1),
 
   TURNSTILE_ENABLED: booleanString.default(true),

@@ -226,6 +226,10 @@ describe('PostgreSQL-backed rate limits (shared across instances, hashed keys, f
     expect(DEFAULT_RATE_LIMITS.loginIpMax).toBe(600);
     expect(DEFAULT_RATE_LIMITS.loginAccountMax).toBe(10);
     expect(DEFAULT_RATE_LIMITS.loginWindowMs).toBe(15 * 60 * 1000);
+    expect(DEFAULT_RATE_LIMITS.tokenMax).toBe(600);
+    expect(DEFAULT_RATE_LIMITS.tokenWindowMs).toBe(15 * 60 * 1000);
+    expect(DEFAULT_RATE_LIMITS.apiMax).toBe(3000);
+    expect(DEFAULT_RATE_LIMITS.apiWindowMs).toBe(60 * 1000);
 
     const parsed = serverEnvSchema.parse({
       DATABASE_URL: 'postgres://localhost/ignored',
@@ -238,6 +242,10 @@ describe('PostgreSQL-backed rate limits (shared across instances, hashed keys, f
     const defaults = serverEnvSchema.parse({ DATABASE_URL: 'postgres://localhost/ignored' });
     expect(defaults.RATE_LIMIT_LOGIN_IP_MAX).toBe(600);
     expect(defaults.RATE_LIMIT_LOGIN_ACCOUNT_MAX).toBe(10);
+    expect(defaults.RATE_LIMIT_TOKEN_MAX).toBe(600);
+    expect(defaults.RATE_LIMIT_TOKEN_WINDOW_MINUTES).toBe(15);
+    expect(defaults.RATE_LIMIT_API_MAX).toBe(3000);
+    expect(defaults.RATE_LIMIT_API_WINDOW_MINUTES).toBe(1);
 
     const db = await createMigratedTestDb();
     openDbs.push(db);
