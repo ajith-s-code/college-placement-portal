@@ -158,8 +158,10 @@ export function createApp(options: CreateAppOptions): Express {
     app.delete('/api/super-admin/staff/:id', accountLocked);
     app.post('/api/super-admin/staff/:id/resend-activation', accountLocked);
     app.post('/api/super-admin/staff/:id/reset-mfa', accountLocked);
+    app.post('/api/super-admin/staff/:id/restore', accountLocked);
     app.patch('/api/super-admin/students/:id', accountLocked);
     app.delete('/api/super-admin/students/:id', accountLocked);
+    app.post('/api/super-admin/students/:id/restore', accountLocked);
 
     const csvConfirmLocked = blockInDemo(
       true,

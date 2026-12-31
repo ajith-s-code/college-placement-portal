@@ -7,6 +7,7 @@ import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
 import {
   AdminCompaniesPage,
+  AdminDeletedPlacementPage,
   AdminDriveDetailPage,
   AdminDrivesPage,
   AdminPrepPage,
@@ -24,6 +25,7 @@ import { LoginPage } from './pages/LoginPage';
 import { MfaSetupPage } from './pages/MfaSetupPage';
 import { MfaVerifyPage } from './pages/MfaVerifyPage';
 import { OfficerCompaniesPage } from './pages/OfficerCompaniesPage';
+import { OfficerDeletedItemsPage } from './pages/OfficerDeletedItemsPage';
 import { OfficerDriveDetailPage } from './pages/OfficerDriveDetailPage';
 import { OfficerDrivesPage } from './pages/OfficerDrivesPage';
 import { OfficerPrepPage } from './pages/OfficerPrepPage';
@@ -217,6 +219,14 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/officer/deleted"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <OfficerDeletedItemsPage />
+          </ProtectedRoute>
+        }
+      />
       {/* Coordinator workspace (read-only, own course only) */}
       <Route
         path="/coordinator"
@@ -305,6 +315,14 @@ function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['super_admin']}>
             <AdminPrepPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement/deleted"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminDeletedPlacementPage />
           </ProtectedRoute>
         }
       />

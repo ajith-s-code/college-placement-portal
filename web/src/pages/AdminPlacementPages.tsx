@@ -1,5 +1,6 @@
 import { SuperAdminPlacementNav } from '../components/SuperAdminPlacementNav';
 import { OfficerCompaniesPage } from './OfficerCompaniesPage';
+import { OfficerDeletedItemsPage } from './OfficerDeletedItemsPage';
 import { OfficerDriveDetailPage } from './OfficerDriveDetailPage';
 import { OfficerDrivesPage } from './OfficerDrivesPage';
 import { OfficerPrepPage } from './OfficerPrepPage';
@@ -48,6 +49,16 @@ export function AdminResultsPage() {
 export function AdminPrepPage() {
   return (
     <OfficerPrepPage
+      heading="Placement"
+      subNav={<SuperAdminPlacementNav />}
+    />
+  );
+}
+
+export function AdminDeletedPlacementPage() {
+  return (
+    <OfficerDeletedItemsPage
+      backPath="/admin/placement"
       heading="Placement"
       subNav={<SuperAdminPlacementNav />}
     />

@@ -5,6 +5,7 @@ const TABS = [
   { to: '/admin/placement/companies', label: 'Companies', end: false },
   { to: '/admin/placement/results', label: 'Results', end: false },
   { to: '/admin/placement/prep', label: 'Prep', end: false },
+  { to: '/admin/placement/deleted', label: 'Deleted', end: false },
 ];
 
 export function SuperAdminPlacementNav() {

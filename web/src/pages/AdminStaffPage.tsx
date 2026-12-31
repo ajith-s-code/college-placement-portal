@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
+import { DeletedAdminPanel } from '../components/DeletedAdminPanel';
 import {
   EmptyState,
   ErrorBanner,
@@ -699,6 +700,8 @@ export function AdminStaffPage() {
             )}
           </>
         )}
+
+        <DeletedAdminPanel kind="staff" onRestored={() => void loadStaff(false)} />
       </div>
     </AppShell>
   );

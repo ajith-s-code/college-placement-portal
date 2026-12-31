@@ -8,6 +8,13 @@ import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
 import { softDeleteCompany, softDeleteDrive, softDeleteRound } from '../drives/deletes.js';
 import {
+  restoreCompany,
+  restoreDrive,
+  restorePrepMaterial,
+  restoreRound,
+  restoreRoundResult,
+} from '../drives/restores.js';
+import {
   MAX_DRIVE_IMAGES,
   MAX_NEXT_STEP_IMAGES,
   enqueueNextStepsNotifications,
@@ -3028,6 +3035,199 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       });
     },
   );
+
+  // --- Deleted placement records list & restore (Officer & Super Admin) ---
+  router.get('/deleted', async (_req, res) => {
+    const [companiesRes, drivesRes, roundsRes, resultsRes, prepRes] = await Promise.all([
+      deps.db.query<{ id: string; name: string; website: string | null; deleted_at: string }>(
+        `SELECT id::text AS id, name, website, deleted_at::text AS deleted_at
+         FROM companies
+         WHERE deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, id DESC`,
+      ),
+      deps.db.query<{
+        id: string;
+        title: string;
+        company_name: string;
+        status: string;
+        drive_date: string;
+        company_deleted: boolean;
+        deleted_at: string;
+      }>(
+        `SELECT d.id::text AS id, d.title, c.name AS company_name, d.status::text AS status,
+                d.drive_date::text AS drive_date,
+                (c.deleted_at IS NOT NULL) AS company_deleted,
+                d.deleted_at::text AS deleted_at
+         FROM drives d
+         JOIN companies c ON c.id = d.company_id
+         WHERE d.deleted_at IS NOT NULL
+         ORDER BY d.deleted_at DESC, d.id DESC`,
+      ),
+      deps.db.query<{
+        id: string;
+        drive_id: string;
+        drive_title: string;
+        company_name: string;
+        round_no: number;
+        name: string;
+        is_final: boolean;
+        drive_deleted: boolean;
+        deleted_at: string;
+      }>(
+        `SELECT dr.id::text AS id, dr.drive_id::text AS drive_id,
+                d.title AS drive_title, c.name AS company_name,
+                dr.round_no, dr.name, dr.is_final,
+                (d.deleted_at IS NOT NULL) AS drive_deleted,
+                dr.deleted_at::text AS deleted_at
+         FROM drive_rounds dr
+         JOIN drives d ON d.id = dr.drive_id
+         JOIN companies c ON c.id = d.company_id
+         WHERE dr.deleted_at IS NOT NULL
+         ORDER BY dr.deleted_at DESC, dr.id DESC`,
+      ),
+      deps.db.query<{
+        drive_id: string;
+        round_id: string;
+        application_id: string;
+        drive_title: string;
+        company_name: string;
+        round_no: number;
+        round_name: string;
+        register_no: string;
+        student_name: string;
+        outcome: string;
+        deleted_at: string;
+      }>(
+        `SELECT rr.drive_id::text AS drive_id, rr.round_id::text AS round_id,
+                rr.application_id::text AS application_id,
+                d.title AS drive_title, c.name AS company_name,
+                dr.round_no, dr.name AS round_name,
+                sp.register_no, u.name AS student_name,
+                rr.outcome::text AS outcome, rr.deleted_at::text AS deleted_at
+         FROM round_results rr
+         JOIN drives d ON d.id = rr.drive_id
+         JOIN companies c ON c.id = d.company_id
+         JOIN drive_rounds dr ON dr.id = rr.round_id
+         JOIN applications a ON a.id = rr.application_id
+         JOIN users u ON u.id = a.student_id
+         JOIN student_profiles sp ON sp.user_id = u.id
+         WHERE rr.deleted_at IS NOT NULL
+         ORDER BY rr.deleted_at DESC`,
+      ),
+      deps.db.query<{
+        id: string;
+        title: string;
+        category: string;
+        deleted_at: string;
+      }>(
+        `SELECT id::text AS id, title, category::text AS category, deleted_at::text AS deleted_at
+         FROM prep_materials
+         WHERE deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, id DESC`,
+      ),
+    ]);
+
+    res.status(200).json({
+      companies: companiesRes.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        website: r.website,
+        deletedAt: r.deleted_at,
+      })),
+      drives: drivesRes.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        companyName: r.company_name,
+        status: r.status,
+        driveDate: r.drive_date,
+        companyDeleted: r.company_deleted,
+        deletedAt: r.deleted_at,
+      })),
+      rounds: roundsRes.rows.map((r) => ({
+        id: r.id,
+        driveId: r.drive_id,
+        driveTitle: r.drive_title,
+        companyName: r.company_name,
+        roundNo: r.round_no,
+        name: r.name,
+        isFinal: r.is_final,
+        driveDeleted: r.drive_deleted,
+        deletedAt: r.deleted_at,
+      })),
+      results: resultsRes.rows.map((r) => ({
+        driveId: r.drive_id,
+        roundId: r.round_id,
+        applicationId: r.application_id,
+        driveTitle: r.drive_title,
+        companyName: r.company_name,
+        roundNo: r.round_no,
+        roundName: r.round_name,
+        registerNo: r.register_no,
+        studentName: r.student_name,
+        outcome: r.outcome,
+        deletedAt: r.deleted_at,
+      })),
+      prepMaterials: prepRes.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        deletedAt: r.deleted_at,
+      })),
+    });
+  });
+
+  router.post('/companies/:id/restore', async (req, res) => {
+    const companyId = parseBigIntIdString(req.params.id, 'company ID');
+    const company = await restoreCompany(deps.db, { companyId, actorId: req.auth!.user.id });
+    res.status(200).json({ company, message: 'Company restored.' });
+  });
+
+  router.post('/drives/:id/restore', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const drive = await restoreDrive(deps.db, { driveId, actorId: req.auth!.user.id });
+    res.status(200).json({ drive, message: 'Drive restored. No old alerts were sent.' });
+  });
+
+  router.post('/drives/:driveId/rounds/:roundId/restore', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+    const round = await restoreRound(deps.db, { driveId, roundId, actorId: req.auth!.user.id });
+    res.status(200).json({
+      round,
+      message: 'Round restored and statuses recalculated without sending old alerts.',
+    });
+  });
+
+  router.post('/drives/:driveId/rounds/:roundId/results/:applicationId/restore', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+    const applicationId = parseBigIntIdString(req.params.applicationId, 'application ID');
+    const result = await restoreRoundResult(deps.db, {
+      driveId,
+      roundId,
+      applicationId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({
+      result,
+      message: 'Result restored and status recalculated without sending old alerts.',
+    });
+  });
+
+  router.post('/prep/:id/restore', async (req, res) => {
+    const materialId = parseBigIntIdString(req.params.id, 'material ID');
+    const material = await restorePrepMaterial(deps.db, {
+      materialId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({
+      material,
+      message:
+        material.deletedCourseCount > 0
+          ? `Preparation material restored (${material.deletedCourseCount} linked course(s) are still deleted).`
+          : 'Preparation material restored.',
+    });
+  });
 
   return router;
 }

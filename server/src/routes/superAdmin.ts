@@ -7,6 +7,7 @@ import { revokeAllUserSessions } from '../auth/sessions.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
 import { softDeleteCompany, softDeleteDrive, softDeleteRound } from '../drives/deletes.js';
+import { restoreDepartment, restoreStaff, restoreStudent } from '../drives/restores.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { enqueueOutboxEmail } from '../notifications/outbox.js';
@@ -1315,6 +1316,154 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       actorId: req.auth!.user.id,
     });
     res.status(200).json({ message: 'Round deleted.', ...result });
+  });
+
+  // --- Deleted records list & restore (Super Admin only: departments, staff, students) ---
+  router.get('/deleted', async (_req, res) => {
+    const [departmentsRes, staffRes, studentsRes] = await Promise.all([
+      deps.db.query<{
+        id: number;
+        department_name: string | null;
+        name: string;
+        stream: 'aided' | 'unaided';
+        deleted_at: string;
+      }>(
+        `SELECT id, department_name, name, stream::text AS stream, deleted_at::text AS deleted_at
+         FROM departments
+         WHERE deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, id DESC`,
+      ),
+      deps.db.query<{
+        id: string;
+        name: string;
+        email: string;
+        role: string;
+        department_name: string | null;
+        department_stream: 'aided' | 'unaided' | null;
+        deleted_at: string;
+      }>(
+        `SELECT u.id::text AS id, u.name,
+                COALESCE(
+                  (
+                    SELECT a.details->>'previousEmail'
+                    FROM audit_log a
+                    WHERE a.action = 'staff.deleted' AND a.details->>'targetUserId' = u.id::text
+                    ORDER BY a.id DESC
+                    LIMIT 1
+                  ),
+                  u.email
+                ) AS email,
+                u.role::text AS role,
+                d.name AS department_name, d.stream::text AS department_stream,
+                u.deleted_at::text AS deleted_at
+         FROM users u
+         LEFT JOIN departments d ON d.id = u.department_id
+         WHERE u.role IN ('super_admin', 'admin', 'coordinator')
+           AND u.deleted_at IS NOT NULL
+         ORDER BY u.deleted_at DESC, u.id DESC`,
+      ),
+      deps.db.query<{
+        id: string;
+        name: string;
+        email: string;
+        register_no: string;
+        department_name: string | null;
+        department_stream: 'aided' | 'unaided' | null;
+        batch_year: number;
+        deleted_at: string;
+      }>(
+        `SELECT u.id::text AS id, u.name,
+                COALESCE(
+                  (
+                    SELECT a.details->>'previousEmail'
+                    FROM audit_log a
+                    WHERE a.action = 'student.deleted' AND a.details->>'studentId' = u.id::text
+                    ORDER BY a.id DESC
+                    LIMIT 1
+                  ),
+                  u.email
+                ) AS email,
+                COALESCE(
+                  (
+                    SELECT a.details->>'previousRegisterNo'
+                    FROM audit_log a
+                    WHERE a.action = 'student.deleted' AND a.details->>'studentId' = u.id::text
+                    ORDER BY a.id DESC
+                    LIMIT 1
+                  ),
+                  sp.register_no
+                ) AS register_no,
+                d.name AS department_name, d.stream::text AS department_stream,
+                sp.batch_year, u.deleted_at::text AS deleted_at
+         FROM users u
+         JOIN student_profiles sp ON sp.user_id = u.id
+         LEFT JOIN departments d ON d.id = u.department_id
+         WHERE u.role = 'student' AND u.deleted_at IS NOT NULL
+         ORDER BY u.deleted_at DESC, u.id DESC`,
+      ),
+    ]);
+
+    res.status(200).json({
+      departments: departmentsRes.rows.map((r) => ({
+        id: r.id,
+        departmentName: r.department_name,
+        name: r.name,
+        stream: r.stream,
+        deletedAt: r.deleted_at,
+      })),
+      staff: staffRes.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        email: r.email,
+        role: r.role,
+        departmentName: r.department_name,
+        departmentStream: r.department_stream,
+        deletedAt: r.deleted_at,
+      })),
+      students: studentsRes.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        email: r.email,
+        registerNo: r.register_no,
+        departmentName: r.department_name,
+        departmentStream: r.department_stream,
+        batchYear: r.batch_year,
+        deletedAt: r.deleted_at,
+      })),
+    });
+  });
+
+  router.post('/departments/:id/restore', async (req, res) => {
+    const departmentId = parsePositiveIntId(req.params.id, 'department ID');
+    const department = await restoreDepartment(deps.db, {
+      departmentId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({ department, message: 'Course restored.' });
+  });
+
+  router.post('/staff/:id/restore', async (req, res) => {
+    const staffId = parseBigIntIdString(req.params.id, 'staff ID');
+    const staff = await restoreStaff(deps.db, {
+      staffId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({
+      staff,
+      message: 'Staff account restored as deactivated. Reactivate it when ready.',
+    });
+  });
+
+  router.post('/students/:id/restore', async (req, res) => {
+    const studentId = parseBigIntIdString(req.params.id, 'student ID');
+    const student = await restoreStudent(deps.db, {
+      studentId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({
+      student,
+      message: 'Student account restored as deactivated. Reactivate it when ready.',
+    });
   });
 
   // Audit logs (strictly read-only — also enforced append-only by PostgreSQL trigger)

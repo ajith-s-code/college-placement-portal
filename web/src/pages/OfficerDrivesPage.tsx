@@ -188,14 +188,24 @@ export function OfficerDrivesPage({
       <div className="space-y-6">
         <div className="flex flex-col gap-3 border-b-2 border-ink pb-3 sm:flex-row sm:items-end sm:justify-between">
           <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">{heading}</h1>
-          <button
-            type="button"
-            onClick={() => setShowCreate((v) => !v)}
-            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper hover:bg-ink"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {showCreate ? 'Close form' : 'New draft drive'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {basePath === '/officer' && (
+              <Link
+                to="/officer/deleted"
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center rounded-[2px] border border-ink bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-alt"
+              >
+                Deleted items
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCreate((v) => !v)}
+              className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper hover:bg-ink"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {showCreate ? 'Close form' : 'New draft drive'}
+            </button>
+          </div>
         </div>
 
         {subNav}

@@ -74,6 +74,7 @@ export async function recalculateApplicationsForDrive(
     applicationIds?: string[];
     reason: string;
     notifyAllChanged?: boolean;
+    suppressNotifications?: boolean;
   },
 ): Promise<RecalculateResultChange[]> {
   const driveRes = await client.query<{ title: string; company_name: string }>(
@@ -161,7 +162,7 @@ export async function recalculateApplicationsForDrive(
     }
 
     let notified = false;
-    if (statusChanged || params.notifyAllChanged) {
+    if (!params.suppressNotifications && (statusChanged || params.notifyAllChanged)) {
       const fingerprint = buildResultFingerprint(appResults, nextStatus);
       const eventKey = `result_status:${params.driveId}:${app.id}:${fingerprint}`;
       const subject = `Status update: ${drive.company_name} — ${drive.title}`;

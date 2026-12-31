@@ -1,6 +1,7 @@
 import { ExternalLink, Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '../components/AppShell';
+import { DeletedAdminPanel } from '../components/DeletedAdminPanel';
 import {
   EmptyState,
   ErrorBanner,
@@ -659,6 +660,8 @@ export function AdminStudentsPage() {
             )}
           </>
         )}
+
+        <DeletedAdminPanel kind="students" onRestored={() => void loadStudents(false)} />
       </div>
     </AppShell>
   );
