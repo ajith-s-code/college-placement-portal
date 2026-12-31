@@ -74,29 +74,31 @@ Staff Coordinators track participation, students, and results **only for their a
 
 ## 3. Placement Officer
 
-The officer workspace is an efficient posting and results desk covering all courses.
+Placement Officers manage drives, results, preparation materials, students, courses, Staff Coordinators, other Placement Officers, deleted-item restores, and the activity log across all courses. *(Two-step login with an authenticator app is mandatory for Placement Officers, except the single shared demo officer account in `DEMO_MODE`.)*
 
-### Companies (`/officer/companies`)
-- Add and edit companies (optional website link must use `https://`). Search by name.
-
-### Drives (`/officer`)
-- Create draft drives linked to a company, with drive date, closing deadline, location, package details, maximum arrears, eligible batch years, eligible courses, and registration type (**In portal** or **Company form** with an `https://` link). (Drives do not filter by CGPA.)
-- Eligible courses are grouped under **Aided** and **Unaided**, with **Select all** and **Clear** controls for each group. Only clean course names appear under the group headings.
+### Companies (`/officer/companies`) & Drives (`/officer`)
+- Create, edit, delete, and restore companies and drives (optional website link must use `https://`).
+- Create draft drives linked to a company, with drive date, closing deadline (must be before the end of the drive date in India time), location, package details, maximum arrears, eligible batch years, eligible courses, optional images, and registration type (**In portal** or **Company form** with an `https://` link). Registration type locks once any student registers or opens the form.
+- Eligible courses are grouped under **Aided** and **Unaided**, with **Select all** and **Clear** controls for each group.
 - Open a drive to:
-  - **Edit eligibility** (if a drive is already published, newly eligible students are automatically notified without duplicates).
-  - Add or reorder **Rounds** (mark at most **one** final round, and it must be the highest-numbered round).
-  - Upload **Attachments** (visible to officers, targeted-course Staff Coordinators, and eligible/applied students).
+  - **Edit eligibility** — if any active registered students would become ineligible, the portal lists them and refuses the change until resolved. Changing a published drive's date or deadline notifies registered students automatically.
+  - Add, reorder, delete, or restore **Rounds** (at most **one** final round, and it must be the highest-numbered round).
+  - Upload **Attachments**, optional drive images, and **Next steps** (visible only to active registered / submitted / confirmed students and staff).
   - **Publish drive** — review the pre-publish warning (shows how many active students match and warns if `0` match or if no courses are selected), then click **Confirm publish**.
-  - **Company form submissions** (for Company form drives) — view privately stored proof screenshots (PNG, JPG, or PDF), **Confirm** or **Reject** with a reason (rejected students get 48 hours from rejection to resubmit if their first submission was on time), and upload the company's applicant CSV (`register_no`) with preview before confirming. Manual confirmation and company CSV import work even after the deadline or after the drive is closed, without assuming share consent.
-  - **Export for company** — download registered students who agreed to share their details as a formula-safe **CSV** (`name`, `register_no`, `email`, `course`, `stream`, `batch_year`, `resume_file`) and their resumes as a **ZIP**.
-  - Close or cancel a drive when needed.
+  - **Company form submissions** (for Company form drives) — view privately stored proof screenshots, **Confirm** or **Reject** with a reason (48-hour resubmission grace if first submission was on time), and upload the company's applicant CSV (`register_no`) with preview before confirming.
+  - **Export for company** — download consenting registered students as a formula-safe **CSV** and their resumes as a **ZIP**.
+  - Close or cancel a drive (cancelling a published drive notifies registered students).
+  - **Deleted items (`/officer/deleted`)** — restore deleted companies, drives, rounds, results, and preparation materials without re-sending old alerts.
 
 ### Students (`/officer/students`)
-- Search and browse students across courses and download their resumes (PDF).
-- **Import students by CSV:**
-  1. Upload a `.csv` file with required columns: `name`, `email`, `register_no`, `course_name`, `stream`, `batch_year`, `arrears` (where `stream` is `aided` or `unaided`—do **not** use department codes). Optional column `cgpa` may be left blank or omitted. You can download a template using **Download sample CSV**.
-  2. Click **Preview CSV** to check for duplicate emails, duplicate register numbers, invalid values, unknown courses, or staff email collisions.
-  3. Saving is **all or nothing**—fix any reported rows and preview again before confirming.
+- Create, edit, delete, and restore student accounts (restored accounts return deactivated until reactivated), search/filter across courses, and download resumes (PDF).
+- **Import students by CSV** with preview, duplicate checks, and sample CSV download (`name`, `email`, `register_no`, `course_name`, `stream`, `batch_year`, `arrears`, optional `cgpa`).
+
+### Manage (`/officer/manage/courses`, `/officer/manage/staff`, `/officer/manage/activity`)
+- **Courses:** create, edit, delete, and restore courses/departments (Aided or Unaided).
+- **Staff:** create, edit, deactivate/activate, delete, restore, resend activation links, and reset two-step login (with confirmation) for **Staff Coordinators and other Placement Officers** only. You cannot deactivate, delete, or reset two-step login on your own account, nor deactivate/delete the last active officer. **Super Admin accounts are never visible or editable to Placement Officers.**
+- **Activity log:** read-only history of actions across the campus. Actions performed by a Super Admin are displayed as **System administrator**, with identifying details hidden.
+- **Demo mode note:** in `DEMO_MODE`, the shared demo officer cannot manage accounts, courses, or two-step login settings.
 
 ### Results (`/officer/results`)
 - Choose a drive and a round.

@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { AppShell } from '../components/AppShell';
 import { EmptyState, ErrorBanner, LoadingBoard } from '../components/FeedbackStates';
 import { ApiError, apiRequest } from '../lib/api';
@@ -23,13 +23,26 @@ const ACTION_LABELS: Record<string, string> = {
   'department.created': 'Department added',
   'department.updated': 'Department updated',
   'department.deleted': 'Department deleted',
+  'department.restored': 'Department restored',
   'staff.created': 'Staff account added',
   'staff.updated': 'Staff account updated',
   'staff.deleted': 'Staff account deleted',
+  'staff.restored': 'Staff account restored',
   'staff.activation_resent': 'Activation link resent',
   'student.created': 'Student added',
   'student.updated': 'Student updated',
   'student.deleted': 'Student deleted',
+  'student.restored': 'Student restored',
+  'company.restored': 'Company restored',
+  'drive.restored': 'Drive restored',
+  'drive.round_restored': 'Drive round restored',
+  'results.restored': 'Result restored',
+  'prep.restored': 'Prep material restored',
+  'auth.mfa_enrolled': 'Two-step login enabled',
+  'auth.mfa_reset_by_admin': 'Two-step login reset',
+  'auth.mfa_cli_reset': 'Two-step login reset (CLI)',
+  'upload.malware_blocked': 'Infected upload blocked',
+  'upload.scan_unavailable': 'Upload blocked (scanner unavailable)',
   'auth.email_changed': 'Email address updated',
   'student.profile_change_requested': 'Profile change requested',
   'student.email_change_requested': 'Email change requested',
@@ -81,7 +94,7 @@ function summarizeDetails(details: Record<string, unknown> | null): string | nul
     .join(' · ');
 }
 
-export function AdminAuditLogPage() {
+export function AdminAuditLogPage({ subNav }: { subNav?: ReactNode } = {}) {
   const [data, setData] = useState<PaginatedAuditLogs | null>(null);
   const [filterInput, setFilterInput] = useState('');
   const [activeAction, setActiveAction] = useState('');
@@ -127,6 +140,8 @@ export function AdminAuditLogPage() {
             Record of account, course, drive, and result changes.
           </p>
         </div>
+
+        {subNav}
 
         <form
           onSubmit={handleFilter}

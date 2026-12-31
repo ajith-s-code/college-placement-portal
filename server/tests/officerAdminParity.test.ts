@@ -255,13 +255,15 @@ describe('Placement Officer and Super Admin parity with safeguards', () => {
     expect(actionSet.has('prep.deleted')).toBe(true);
   });
 
-  it('keeps departments, staff, and student management restricted to Super Admin', async () => {
-    const { login } = await setupWorld();
+  it('allows Placement Officer to manage courses, staff (non-SA), students, and masked audit logs', async () => {
+    const { login, saId } = await setupWorld();
     const officer = await login('officer@fake.edu');
-    expect((await officer.agent.get('/api/super-admin/departments')).status).toBe(403);
-    expect((await officer.agent.get('/api/super-admin/staff')).status).toBe(403);
-    expect((await officer.agent.get('/api/super-admin/students')).status).toBe(403);
-    expect((await officer.agent.get('/api/super-admin/audit-logs')).status).toBe(403);
+    expect((await officer.agent.get('/api/super-admin/departments')).status).toBe(200);
+    const staffRes = await officer.agent.get('/api/super-admin/staff');
+    expect(staffRes.status).toBe(200);
+    expect((staffRes.body.items as Array<{ id: string }>).some((s) => s.id === saId)).toBe(false);
+    expect((await officer.agent.get('/api/super-admin/students')).status).toBe(200);
+    expect((await officer.agent.get('/api/super-admin/audit-logs')).status).toBe(200);
   });
 
   it('lets both Placement Officer and Super Admin preview and confirm student CSV import with actor audit log, while refusing coordinators and students', async () => {

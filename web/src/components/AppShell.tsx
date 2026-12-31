@@ -7,6 +7,7 @@ import {
   Compass,
   History,
   LogOut,
+  Settings2,
   User,
   Users,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ const OFFICER_NAV: NavItem[] = [
   { to: '/officer/students', label: 'Students', icon: Users },
   { to: '/officer/results', label: 'Results', icon: ClipboardCheck },
   { to: '/officer/prep', label: 'Prep', icon: BookOpen },
+  { to: '/officer/manage/courses', label: 'Manage', icon: Settings2 },
 ];
 
 const COORDINATOR_NAV: NavItem[] = [
@@ -85,13 +87,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           : 'Student navigation';
   const showMobileBottomNav = navItems.length > 1;
   const gridColsClass =
-    navItems.length === 5
-      ? 'grid-cols-5'
-      : navItems.length === 3
-        ? 'grid-cols-3'
-        : navItems.length === 2
-          ? 'grid-cols-2'
-          : 'grid-cols-4';
+    navItems.length === 6
+      ? 'grid-cols-6'
+      : navItems.length === 5
+        ? 'grid-cols-5'
+        : navItems.length === 3
+          ? 'grid-cols-3'
+          : navItems.length === 2
+            ? 'grid-cols-2'
+            : 'grid-cols-4';
 
   return (
     <div className="flex min-h-screen flex-col bg-paper text-ink">

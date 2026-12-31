@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { AppShell } from '../components/AppShell';
 import { DeletedAdminPanel } from '../components/DeletedAdminPanel';
 import {
@@ -27,7 +27,7 @@ interface PaginatedDepartments {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
-export function AdminDepartmentsPage() {
+export function AdminDepartmentsPage({ subNav }: { subNav?: ReactNode } = {}) {
   const [data, setData] = useState<PaginatedDepartments | null>(null);
   const [streamFilter, setStreamFilter] = useState<StreamFilter>('all');
   const [loading, setLoading] = useState(true);
@@ -154,6 +154,8 @@ export function AdminDepartmentsPage() {
             Manage aided and unaided courses across the campus.
           </p>
         </div>
+
+        {subNav}
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadDepartments(true)} />}

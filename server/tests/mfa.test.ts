@@ -342,11 +342,11 @@ describe('Compulsory two-step login (TOTP) for Placement Officer and Super Admin
       .set('X-CSRF-Token', sa1Enrolled.csrf);
     expect(selfReset.status).toBe(400);
 
-    // Non-super-admin cannot reset MFA.
+    // Officer cannot see or reset a Super Admin's MFA (returns 404 to prevent ID probing).
     const officerTry = await o2.agent
       .post(`/api/super-admin/staff/${w.sa1Id}/reset-mfa`)
       .set('X-CSRF-Token', o2.csrf);
-    expect(officerTry.status).toBe(403);
+    expect(officerTry.status).toBe(404);
 
     // Super Admin resets Officer 2 MFA.
     const resetRes = await sa1.agent

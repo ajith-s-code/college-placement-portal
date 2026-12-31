@@ -136,13 +136,8 @@ describe('Restore deleted records (all 8 entity types)', () => {
       expect((await s.agent.post('/api/super-admin/students/1/restore').set('X-CSRF-Token', s.csrf)).status).toBe(403);
     }
 
-    // Officer refused on Super Admin-only restores.
-    expect((await off.agent.get('/api/super-admin/deleted')).status).toBe(403);
-    expect((await off.agent.post(`/api/super-admin/departments/${w.engId}/restore`).set('X-CSRF-Token', off.csrf)).status).toBe(403);
-    expect((await off.agent.post(`/api/super-admin/staff/${w.coordId}/restore`).set('X-CSRF-Token', off.csrf)).status).toBe(403);
-    expect((await off.agent.post(`/api/super-admin/students/${w.stuId}/restore`).set('X-CSRF-Token', off.csrf)).status).toBe(403);
-
-    // Officer CAN access /api/officer/deleted and Super Admin CAN too.
+    // Officer CAN access /api/super-admin/deleted (Super Admins excluded) and restore courses/coordinators/students.
+    expect((await off.agent.get('/api/super-admin/deleted')).status).toBe(200);
     expect((await off.agent.get('/api/officer/deleted')).status).toBe(200);
     expect((await sa.agent.get('/api/officer/deleted')).status).toBe(200);
     expect((await sa.agent.get('/api/super-admin/deleted')).status).toBe(200);

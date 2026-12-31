@@ -9,7 +9,7 @@ import { createMailer, type Mailer } from './mail/mailer.js';
 import { createAttachSession } from './middleware/auth.js';
 import { requireCsrf } from './middleware/csrf.js';
 import { blockInDemo, blockWhenUploadsDisabled } from './middleware/demo.js';
-import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { AppError, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createRateLimiters, type RateLimitConfig } from './middleware/rateLimit.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createCoordinatorRouter } from './routes/coordinator.js';
@@ -216,6 +216,34 @@ export function createApp(options: CreateAppOptions): Express {
   }
 
   if (demoMode) {
+    const demoOfficerEmail = (env.DEMO_OFFICER_EMAIL ?? 'officer1@campus-fake.edu').trim().toLowerCase();
+    const blockDemoOfficerManage: express.RequestHandler = (req, _res, next) => {
+      if (
+        req.auth?.user.role === 'admin' &&
+        req.auth.user.email.toLowerCase() === demoOfficerEmail
+      ) {
+        next(
+          new AppError(
+            403,
+            'The shared demo officer cannot manage accounts, courses, or two-step login settings.',
+            { code: 'demo_officer_restricted' },
+          ),
+        );
+        return;
+      }
+      next();
+    };
+    app.use('/api/super-admin/departments', (req, res, next) =>
+      req.method === 'GET' ? next() : blockDemoOfficerManage(req, res, next),
+    );
+    app.use('/api/super-admin/staff', (req, res, next) =>
+      req.method === 'GET' ? next() : blockDemoOfficerManage(req, res, next),
+    );
+    app.use('/api/super-admin/students', (req, res, next) =>
+      req.method === 'GET' ? next() : blockDemoOfficerManage(req, res, next),
+    );
+    app.use('/api/auth/mfa', blockDemoOfficerManage);
+
     const accountLockedMsg = 'Account changes and deletions are disabled in this demo.';
     const accountLocked = blockInDemo(true, accountLockedMsg);
     app.post('/api/auth/change-password', accountLocked);

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, getHomePathForRole, useAuth, type UserRole } from './auth/AuthContext';
 import { LoadingBoard } from './components/FeedbackStates';
+import { OfficerManageNav } from './components/OfficerManageNav';
 import { ActivateAccountPage } from './pages/ActivateAccountPage';
 import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
@@ -30,7 +31,6 @@ import { OfficerDriveDetailPage } from './pages/OfficerDriveDetailPage';
 import { OfficerDrivesPage } from './pages/OfficerDrivesPage';
 import { OfficerPrepPage } from './pages/OfficerPrepPage';
 import { OfficerResultsPage } from './pages/OfficerResultsPage';
-import { OfficerStudentsPage } from './pages/OfficerStudentsPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { StudentDriveDetailPage } from './pages/StudentDriveDetailPage';
 import { StudentHomePage } from './pages/StudentHomePage';
@@ -199,7 +199,31 @@ function AppRoutes() {
         path="/officer/students"
         element={
           <ProtectedRoute allowedRoles={['admin']}>
-            <OfficerStudentsPage />
+            <AdminStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/manage/courses"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <AdminDepartmentsPage subNav={<OfficerManageNav />} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/manage/staff"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <AdminStaffPage subNav={<OfficerManageNav />} />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/officer/manage/activity"
+        element={
+          <ProtectedRoute allowedRoles={['admin']}>
+            <AdminAuditLogPage subNav={<OfficerManageNav />} />
           </ProtectedRoute>
         }
       />

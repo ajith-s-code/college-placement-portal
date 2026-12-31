@@ -235,12 +235,16 @@ describe('Super Admin API & access guards', () => {
     const coord = await w.login('coord.cse@fake.edu');
     const stu = await w.login('ananya@fake.edu');
 
-    // Non-super-admin refused on every super-admin route
-    for (const s of [off, coord, stu]) {
+    // Coordinator and student refused on every management route
+    for (const s of [coord, stu]) {
       expect((await s.agent.get('/api/super-admin/departments')).status).toBe(403);
       expect((await s.agent.get('/api/super-admin/staff')).status).toBe(403);
       expect((await s.agent.get('/api/super-admin/audit-logs')).status).toBe(403);
     }
+    // Officer can access management routes (Super Admin accounts remain hidden)
+    expect((await off.agent.get('/api/super-admin/departments')).status).toBe(200);
+    expect((await off.agent.get('/api/super-admin/staff')).status).toBe(200);
+    expect((await off.agent.get('/api/super-admin/audit-logs')).status).toBe(200);
 
     // CSRF enforced on state-changing super-admin route
     expect(
@@ -333,6 +337,13 @@ describe('Super Admin API & access guards', () => {
           .set('X-CSRF-Token', sa.csrf)
       ).status,
     ).toBe(400);
+
+    // Add a second active officer so deactivating officer@fake.edu does not trip the last-active-officer guard
+    const secondOfficer = await sa.agent
+      .post('/api/super-admin/staff')
+      .set('X-CSRF-Token', sa.csrf)
+      .send({ name: 'Officer Backup', email: 'officer.backup@fake.edu', role: 'admin' });
+    expect(secondOfficer.status).toBe(201);
 
     // Deactivating an active officer immediately revokes their session
     const deactivate = await sa.agent
@@ -1244,7 +1255,7 @@ describe('Super Admin manages everything with safe soft-deletes and audit trail'
   it('enforces self/last-admin guards, dept/company delete blockers, student direct edits with from/to audit, email reset flow, drive delete alerts, and soft-deleted round/result recalculation', async () => {
     const w = await setupWorld();
     const sa = await w.login('sa@fake.edu');
-    const off = await w.login('officer@fake.edu');
+    const coord = await w.login('coord.cse@fake.edu');
     const stu = await w.login('ananya@fake.edu');
 
     // Super Admin cannot delete self or deactivate last active Super Admin
@@ -1263,12 +1274,12 @@ describe('Super Admin manages everything with safe soft-deletes and audit trail'
       ).status,
     ).toBe(400);
 
-    // Other roles refused on Super Admin-only delete routes
+    // Placement Officer can now manage departments & students; coordinators and students are refused
     expect(
-      (await off.agent.delete(`/api/super-admin/departments/${w.cseId}`).set('X-CSRF-Token', off.csrf)).status,
+      (await coord.agent.delete(`/api/super-admin/departments/${w.cseId}`).set('X-CSRF-Token', coord.csrf)).status,
     ).toBe(403);
     expect(
-      (await off.agent.delete(`/api/super-admin/students/${w.stuCse1Id}`).set('X-CSRF-Token', off.csrf)).status,
+      (await stu.agent.delete(`/api/super-admin/students/${w.stuCse1Id}`).set('X-CSRF-Token', stu.csrf)).status,
     ).toBe(403);
 
     // Course uniqueness is (lower(course name), stream) regardless of department name

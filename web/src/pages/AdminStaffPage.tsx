@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import { DeletedAdminPanel } from '../components/DeletedAdminPanel';
@@ -41,7 +41,7 @@ interface Paginated<T> {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
-export function AdminStaffPage() {
+export function AdminStaffPage({ subNav }: { subNav?: ReactNode } = {}) {
   const { user: currentUser } = useAuth();
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [staffData, setStaffData] = useState<Paginated<StaffRow> | null>(null);
@@ -251,6 +251,8 @@ export function AdminStaffPage() {
           </p>
         </div>
 
+        {subNav}
+
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadStaff(true)} />}
 
@@ -345,13 +347,19 @@ export function AdminStaffPage() {
           className="inline-flex border border-ink bg-paper"
         >
           {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'super_admin', label: 'Super Admins' },
-              { id: 'admin', label: 'Officers' },
-              { id: 'coordinator', label: 'Staff Coordinators' },
-            ] as const
-          ).map((option, idx) => (
+            currentUser?.role === 'admin'
+              ? ([
+                  { id: 'all', label: 'All' },
+                  { id: 'admin', label: 'Officers' },
+                  { id: 'coordinator', label: 'Staff Coordinators' },
+                ] as const)
+              : ([
+                  { id: 'all', label: 'All' },
+                  { id: 'super_admin', label: 'Super Admins' },
+                  { id: 'admin', label: 'Officers' },
+                  { id: 'coordinator', label: 'Staff Coordinators' },
+                ] as const)
+          ).map((option, idx, arr) => (
             <button
               key={option.id}
               type="button"
@@ -361,7 +369,7 @@ export function AdminStaffPage() {
                 setPage(1);
               }}
               className={`min-h-[40px] px-3.5 py-1.5 text-sm font-semibold ${
-                idx < 3 ? 'border-r border-ink' : ''
+                idx < arr.length - 1 ? 'border-r border-ink' : ''
               } ${
                 roleFilter === option.id
                   ? 'bg-board text-paper'
@@ -535,7 +543,9 @@ export function AdminStaffPage() {
                               </button>
                             )}
                             {currentUser?.id !== row.id &&
-                              (row.role === 'admin' || row.role === 'super_admin') &&
+                              (row.role === 'admin' ||
+                                row.role === 'coordinator' ||
+                                row.role === 'super_admin') &&
                               row.mfaEnabled && (
                                 <button
                                   type="button"

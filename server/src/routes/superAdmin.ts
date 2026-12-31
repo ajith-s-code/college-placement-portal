@@ -136,7 +136,89 @@ const updateStudentSchema = z
 
 export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   const router = Router();
-  router.use(requirePasswordChanged, requireRole('super_admin'));
+  router.use(requirePasswordChanged, requireRole('super_admin', 'admin'));
+
+  const isOfficer = (role: string) => role === 'admin';
+
+  async function lockAndCheckLastActiveRole(
+    client: { query: DbPool['query'] },
+    role: 'super_admin' | 'admin',
+    targetIsActive: boolean,
+    mode: 'deactivate' | 'delete',
+  ): Promise<void> {
+    const label = role === 'super_admin' ? 'Super Admin' : 'Placement Officer';
+    // Lock all non-deleted rows for this role in deterministic order so concurrent
+    // deactivate/delete requests serialize safely and never leave zero active accounts.
+    const rowsRes = await client.query<{ id: string; is_active: boolean }>(
+      `SELECT id::text AS id, is_active
+       FROM users
+       WHERE role = $1::user_role AND deleted_at IS NULL
+       ORDER BY id ASC
+       FOR UPDATE`,
+      [role],
+    );
+    const activeCount = rowsRes.rows.filter((r) => r.is_active).length;
+    if (mode === 'deactivate' && targetIsActive && activeCount <= 1) {
+      throw new AppError(400, `Cannot deactivate the last active ${label} account.`);
+    }
+    if (mode === 'delete') {
+      if ((targetIsActive && activeCount <= 1) || rowsRes.rows.length <= 1) {
+        throw new AppError(400, `Cannot delete the last ${label} account.`);
+      }
+    }
+  }
+
+  function escapeRegExp(str: string): string {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function scrubSuperAdminValue(
+    value: unknown,
+    saIds: Set<string>,
+    saEmails: Set<string>,
+    saNames: string[],
+  ): unknown {
+    if (value === null || value === undefined) return value;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const lower = trimmed.toLowerCase();
+      if (saIds.has(trimmed) || saEmails.has(lower)) {
+        return '[redacted]';
+      }
+      let out = value;
+      for (const email of saEmails) {
+        if (email) {
+          out = out.replace(new RegExp(escapeRegExp(email), 'gi'), '[redacted]');
+        }
+      }
+      for (const name of saNames) {
+        if (name.length >= 2) {
+          out = out.replace(new RegExp(escapeRegExp(name), 'gi'), 'System administrator');
+        }
+      }
+      return out;
+    }
+    if (typeof value === 'number' && saIds.has(String(value))) {
+      return '[redacted]';
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => scrubSuperAdminValue(item, saIds, saEmails, saNames));
+    }
+    if (typeof value === 'object') {
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (
+          /^(targetUserId|staffId|userId|actorId)$/i.test(k) &&
+          (v !== null && v !== undefined && saIds.has(String(v)))
+        ) {
+          continue;
+        }
+        next[k] = scrubSuperAdminValue(v, saIds, saEmails, saNames);
+      }
+      return next;
+    }
+    return value;
+  }
 
   // Departments
   router.get('/departments', async (req, res) => {
@@ -359,10 +441,20 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       ? parsePositiveIntId(req.query.departmentId, 'department ID')
       : null;
 
-    const conditions = ["u.role IN ('super_admin', 'admin', 'coordinator')", 'u.deleted_at IS NULL'];
+    const officerCaller = isOfficer(req.auth!.user.role);
+    const conditions = [
+      officerCaller
+        ? "u.role IN ('admin', 'coordinator')"
+        : "u.role IN ('super_admin', 'admin', 'coordinator')",
+      'u.deleted_at IS NULL',
+    ];
     const values: unknown[] = [];
 
     if (roleFilter) {
+      if (officerCaller && roleFilter === 'super_admin') {
+        res.status(200).json(buildPaginated([], 0, pagination));
+        return;
+      }
       values.push(roleFilter);
       conditions.push(`u.role = $${values.length}::user_role`);
     }
@@ -536,6 +628,9 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
 
     try {
       const updated = await deps.db.withTransaction(async (client) => {
+        const allowedRolesSql = isOfficer(req.auth!.user.role)
+          ? "('admin', 'coordinator')"
+          : "('super_admin', 'admin', 'coordinator')";
         const existingRes = await client.query<{
           id: string;
           name: string;
@@ -546,7 +641,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         }>(
           `SELECT id::text AS id, name, email, role::text AS role, department_id, is_active
            FROM users
-           WHERE id = $1 AND role IN ('super_admin', 'admin', 'coordinator') AND deleted_at IS NULL
+           WHERE id = $1 AND role IN ${allowedRolesSql} AND deleted_at IS NULL
            FOR UPDATE`,
           [targetId],
         );
@@ -560,16 +655,16 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
         }
 
         if (
-          existing.role === 'super_admin' &&
+          (existing.role === 'super_admin' || existing.role === 'admin') &&
           existing.is_active &&
           input.isActive === false
         ) {
-          const countRes = await client.query<{ count: string }>(
-            "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND is_active AND deleted_at IS NULL",
+          await lockAndCheckLastActiveRole(
+            client,
+            existing.role,
+            existing.is_active,
+            'deactivate',
           );
-          if (Number(countRes.rows[0]!.count) <= 1) {
-            throw new AppError(400, 'Cannot deactivate the last active Super Admin account.');
-          }
         }
 
         if (input.departmentId !== undefined && existing.role !== 'coordinator') {
@@ -699,23 +794,27 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   });
 
   // Reset two-step login for a lost authenticator device (cannot reset own account).
+  // Officers can reset coordinators and other officers, never Super Admins.
   router.post('/staff/:id/reset-mfa', async (req, res) => {
     const targetId = parseBigIntIdString(req.params.id, 'staff ID');
     if (targetId === req.auth!.user.id) {
       throw new AppError(400, 'You cannot reset your own two-step login from here.');
     }
+    const allowedRolesSql = isOfficer(req.auth!.user.role)
+      ? "('admin', 'coordinator')"
+      : "('super_admin', 'admin', 'coordinator')";
 
     const revokedSessions = await deps.db.withTransaction(async (client) => {
       const targetRes = await client.query<{ id: string; role: string; email: string }>(
         `SELECT id::text AS id, role::text AS role, email
          FROM users
-         WHERE id = $1 AND role IN ('super_admin', 'admin') AND deleted_at IS NULL
+         WHERE id = $1 AND role IN ${allowedRolesSql} AND deleted_at IS NULL
          FOR UPDATE`,
         [targetId],
       );
       const target = targetRes.rows[0];
       if (!target) {
-        throw new AppError(404, 'Placement Officer or Super Admin account not found.');
+        throw new AppError(404, 'Staff account not found.');
       }
 
       await client.query(
@@ -757,6 +856,9 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     }
 
     await deps.db.withTransaction(async (client) => {
+      const allowedRolesSql = isOfficer(req.auth!.user.role)
+        ? "('admin', 'coordinator')"
+        : "('super_admin', 'admin', 'coordinator')";
       const existingRes = await client.query<{
         id: string;
         name: string;
@@ -766,7 +868,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       }>(
         `SELECT id::text AS id, name, email, role::text AS role, is_active
          FROM users
-         WHERE id = $1 AND role IN ('super_admin', 'admin', 'coordinator') AND deleted_at IS NULL
+         WHERE id = $1 AND role IN ${allowedRolesSql} AND deleted_at IS NULL
          FOR UPDATE`,
         [targetId],
       );
@@ -774,19 +876,13 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       if (!existing) {
         throw new AppError(404, 'Staff account not found.');
       }
-      if (existing.role === 'super_admin') {
-        const countRes = await client.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND is_active AND deleted_at IS NULL",
+      if (existing.role === 'super_admin' || existing.role === 'admin') {
+        await lockAndCheckLastActiveRole(
+          client,
+          existing.role,
+          existing.is_active,
+          'delete',
         );
-        if (Number(countRes.rows[0]!.count) <= 1 && existing.is_active) {
-          throw new AppError(400, 'Cannot delete the last Super Admin account.');
-        }
-        const totalSuperAdmins = await client.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM users WHERE role = 'super_admin' AND deleted_at IS NULL",
-        );
-        if (Number(totalSuperAdmins.rows[0]!.count) <= 1) {
-          throw new AppError(400, 'Cannot delete the last Super Admin account.');
-        }
       }
       if (existing.is_active) {
         throw new AppError(400, 'Deactivate this staff account before deleting it.');
@@ -1318,8 +1414,11 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     res.status(200).json({ message: 'Round deleted.', ...result });
   });
 
-  // --- Deleted records list & restore (Super Admin only: departments, staff, students) ---
-  router.get('/deleted', async (_req, res) => {
+  // --- Deleted records list & restore (departments, staff, students; Super Admins hidden from Officers) ---
+  router.get('/deleted', async (req, res) => {
+    const staffRolesSql = isOfficer(req.auth!.user.role)
+      ? "('admin', 'coordinator')"
+      : "('super_admin', 'admin', 'coordinator')";
     const [departmentsRes, staffRes, studentsRes] = await Promise.all([
       deps.db.query<{
         id: number;
@@ -1358,7 +1457,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
                 u.deleted_at::text AS deleted_at
          FROM users u
          LEFT JOIN departments d ON d.id = u.department_id
-         WHERE u.role IN ('super_admin', 'admin', 'coordinator')
+         WHERE u.role IN ${staffRolesSql}
            AND u.deleted_at IS NOT NULL
          ORDER BY u.deleted_at DESC, u.id DESC`,
       ),
@@ -1447,6 +1546,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     const staff = await restoreStaff(deps.db, {
       staffId,
       actorId: req.auth!.user.id,
+      allowSuperAdmin: !isOfficer(req.auth!.user.role),
     });
     res.status(200).json({
       staff,
@@ -1469,6 +1569,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   // Audit logs (strictly read-only — also enforced append-only by PostgreSQL trigger)
   router.get('/audit-logs', async (req, res) => {
     const pagination = parsePagination(req.query);
+    const officerCaller = isOfficer(req.auth!.user.role);
     const action = typeof req.query.action === 'string' && req.query.action.trim() ? req.query.action.trim() : null;
 
     const conditions: string[] = [];
@@ -1477,6 +1578,59 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       values.push(action);
       conditions.push(`a.action = $${values.length}`);
     }
+
+    const saIds = new Set<string>();
+    const saEmails = new Set<string>();
+    const saNames: string[] = [];
+
+    if (officerCaller) {
+      const saUsersRes = await deps.db.query<{
+        id: string;
+        name: string;
+        email: string;
+        prev_email: string | null;
+      }>(
+        `SELECT u.id::text AS id, u.name, u.email,
+                (
+                  SELECT al.details->>'previousEmail'
+                  FROM audit_log al
+                  WHERE al.action = 'staff.deleted' AND al.details->>'targetUserId' = u.id::text
+                  ORDER BY al.id DESC LIMIT 1
+                ) AS prev_email
+         FROM users u
+         WHERE u.role = 'super_admin'`,
+      );
+      for (const sa of saUsersRes.rows) {
+        saIds.add(sa.id);
+        if (sa.email && !sa.email.endsWith('@deleted.invalid')) {
+          saEmails.add(sa.email.toLowerCase());
+        }
+        if (sa.prev_email) {
+          saEmails.add(sa.prev_email.toLowerCase());
+        }
+        if (sa.name && sa.name.trim().length >= 2) {
+          saNames.push(sa.name.trim());
+        }
+      }
+      if (saIds.size > 0) {
+        values.push(Array.from(saIds));
+        const idx = values.length;
+        // Hide personal Super Admin auth events and staff/MFA actions targeting a Super Admin.
+        conditions.push(
+          `NOT (a.action LIKE 'auth.%' AND a.actor_id::text = ANY($${idx}::text[]))`,
+        );
+        conditions.push(
+          `NOT (COALESCE(a.details->>'targetUserId', '') = ANY($${idx}::text[]))`,
+        );
+        conditions.push(
+          `NOT (COALESCE(a.details->>'staffId', '') = ANY($${idx}::text[]))`,
+        );
+        conditions.push(
+          `NOT (a.action IN ('staff.created', 'staff.updated', 'staff.deleted', 'staff.restored') AND COALESCE(a.details->>'role', '') = 'super_admin')`,
+        );
+      }
+    }
+
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const totalRes = await deps.db.query<{ count: string }>(
@@ -1489,6 +1643,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       id: string;
       actor_id: string | null;
       actor_email: string | null;
+      actor_role: string | null;
       action: string;
       details: Record<string, unknown> | null;
       created_at: string;
@@ -1497,6 +1652,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
          a.id::text AS id,
          a.actor_id::text AS actor_id,
          u.email AS actor_email,
+         u.role::text AS actor_role,
          a.action,
          a.details,
          a.created_at::text AS created_at
@@ -1510,14 +1666,21 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
 
     res.status(200).json(
       buildPaginated(
-        itemsRes.rows.map((r) => ({
-          id: r.id,
-          actorId: r.actor_id,
-          actorEmail: r.actor_email,
-          action: r.action,
-          details: r.details,
-          createdAt: r.created_at,
-        })),
+        itemsRes.rows.map((r) => {
+          const hideActor =
+            officerCaller && (r.actor_role === 'super_admin' || (r.actor_id !== null && saIds.has(r.actor_id)));
+          const sanitizedDetails = officerCaller
+            ? (scrubSuperAdminValue(r.details, saIds, saEmails, saNames) as Record<string, unknown> | null)
+            : r.details;
+          return {
+            id: r.id,
+            actorId: hideActor ? null : r.actor_id,
+            actorEmail: hideActor ? 'System administrator' : r.actor_email,
+            action: r.action,
+            details: sanitizedDetails,
+            createdAt: r.created_at,
+          };
+        }),
         Number(totalRes.rows[0]!.count),
         pagination,
       ),

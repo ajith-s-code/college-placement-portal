@@ -459,8 +459,12 @@ export async function restoreDepartment(
 
 export async function restoreStaff(
   db: DbPool,
-  params: { staffId: string; actorId: string },
+  params: { staffId: string; actorId: string; allowSuperAdmin?: boolean },
 ): Promise<{ id: string; name: string; email: string; role: string }> {
+  const allowedRolesSql =
+    params.allowSuperAdmin === false
+      ? "('admin', 'coordinator')"
+      : "('super_admin', 'admin', 'coordinator')";
   try {
     return await db.withTransaction(async (client) => {
       const staffRes = await client.query<{
@@ -476,7 +480,7 @@ export async function restoreStaff(
          FROM users u
          LEFT JOIN departments d ON d.id = u.department_id
          WHERE u.id = $1
-           AND u.role IN ('super_admin', 'admin', 'coordinator')
+           AND u.role IN ${allowedRolesSql}
            AND u.deleted_at IS NOT NULL
          FOR UPDATE OF u`,
         [params.staffId],
