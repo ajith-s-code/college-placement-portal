@@ -20,12 +20,21 @@ import { validateStudentCsv } from '../imports/studentCsv.js';
 import type { Mailer } from '../mail/mailer.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { enqueueDrivePublishedNotifications, enqueueNotification } from '../notifications/enqueue.js';
+import {
+  enqueueDrivePublishedNotifications,
+  enqueueNotification,
+  enqueueRegisteredStudentsNotification,
+} from '../notifications/enqueue.js';
 import { previewResultsCsv, recalculateApplicationsForDrive } from '../results/engine.js';
 import type { FileStorage } from '../storage/types.js';
 import { sanitizeOriginalFilename, validateCsvFile, validateUploadedFile } from '../storage/validate.js';
 import { buildCsv } from '../utils/csv.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
+import {
+  formatIndiaDate,
+  formatIndiaDateTime,
+  isDeadlineBeforeDriveDateEndIst,
+} from '../utils/time.js';
 import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
 export interface OfficerRouterDeps {
@@ -162,6 +171,106 @@ const changeDriveStatusSchema = z
     status: z.enum(['published', 'closed', 'cancelled']),
   })
   .strict();
+
+const eligibilityCheckSchema = z
+  .object({
+    departmentIds: z.array(z.number().int().positive()).max(100).optional(),
+    batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).optional(),
+    maxArrears: z.number().int().min(0).max(100).nullable().optional(),
+  })
+  .strict();
+
+interface AffectedStudent {
+  applicationId: string;
+  studentId: string;
+  registerNo: string;
+  name: string;
+  departmentName: string;
+  departmentStream: 'aided' | 'unaided';
+  batchYear: number;
+  arrears: number;
+  status: string;
+  reasons: string[];
+}
+
+async function findIneligibleRegisteredStudents(
+  client: Pick<DbPool, 'query'>,
+  driveId: string,
+  proposed: {
+    departmentIds: number[];
+    batchYears: number[];
+    maxArrears: number | null;
+  },
+): Promise<AffectedStudent[]> {
+  const deptSet = new Set(proposed.departmentIds);
+  const batchSet = new Set(proposed.batchYears);
+
+  const appsRes = await client.query<{
+    application_id: string;
+    student_id: string;
+    register_no: string;
+    name: string;
+    department_id: number;
+    department_name: string;
+    department_stream: 'aided' | 'unaided';
+    batch_year: number;
+    arrears: number;
+    status: string;
+  }>(
+    `SELECT
+       a.id::text AS application_id,
+       a.student_id::text AS student_id,
+       sp.register_no,
+       u.name,
+       u.department_id,
+       dep.name AS department_name,
+       dep.stream::text AS department_stream,
+       sp.batch_year,
+       sp.arrears,
+       a.status::text AS status
+     FROM applications a
+     JOIN drives d ON d.id = a.drive_id
+     JOIN users u ON u.id = a.student_id
+     JOIN student_profiles sp ON sp.user_id = u.id
+     JOIN departments dep ON dep.id = u.department_id
+     LEFT JOIN drive_form_tracking ft
+       ON ft.drive_id = a.drive_id AND ft.student_id = a.student_id
+     WHERE a.drive_id = $1
+       AND a.status <> 'withdrawn'
+       AND (d.registration_type = 'in_portal' OR ft.form_status IN ('submitted', 'confirmed'))
+     ORDER BY sp.register_no ASC`,
+    [driveId],
+  );
+
+  const affected: AffectedStudent[] = [];
+  for (const row of appsRes.rows) {
+    const reasons: string[] = [];
+    if (!deptSet.has(row.department_id)) {
+      reasons.push('Course is no longer eligible');
+    }
+    if (!batchSet.has(row.batch_year)) {
+      reasons.push(`Batch ${row.batch_year} is no longer eligible`);
+    }
+    if (proposed.maxArrears !== null && row.arrears > proposed.maxArrears) {
+      reasons.push(`Arrears (${row.arrears}) exceed maximum (${proposed.maxArrears})`);
+    }
+    if (reasons.length > 0) {
+      affected.push({
+        applicationId: row.application_id,
+        studentId: row.student_id,
+        registerNo: row.register_no,
+        name: row.name,
+        departmentName: row.department_name,
+        departmentStream: row.department_stream,
+        batchYear: row.batch_year,
+        arrears: row.arrears,
+        status: row.status,
+        reasons,
+      });
+    }
+  }
+  return affected;
+}
 
 const replaceRoundsSchema = z
   .object({
@@ -499,7 +608,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       throw new AppError(404, 'Drive not found.');
     }
 
-    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes, consentedRes, images, nextSteps] =
+    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes, consentedRes, activityRes, images, nextSteps] =
       await Promise.all([
       deps.db.query<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>(
         `SELECT dep.id, dep.code, dep.name, dep.stream::text AS stream
@@ -555,6 +664,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
            )`,
         [driveId],
       ),
+      deps.db.query<{ has_activity: boolean }>(
+        `SELECT (
+           EXISTS (SELECT 1 FROM applications WHERE drive_id = $1)
+           OR EXISTS (SELECT 1 FROM drive_form_tracking WHERE drive_id = $1)
+         ) AS has_activity`,
+        [driveId],
+      ),
       loadDriveImages(deps.db, driveId),
       loadDriveNextSteps(deps.db, driveId),
     ]);
@@ -589,6 +705,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         registrationUrl: d.registration_url,
         companyLink: d.company_link,
         noLinkProvided: d.no_link_provided,
+        canChangeRegistrationType: !Boolean(activityRes.rows[0]?.has_activity),
         publishWarnings,
         matchingStudentCount: Number(matchRes.rows[0]!.count),
         consentedExportCount: Number(consentedRes.rows[0]!.total),
@@ -615,6 +732,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
   router.post('/drives', async (req, res) => {
     const input = createDriveSchema.parse(req.body);
+    if (!isDeadlineBeforeDriveDateEndIst(input.deadline, input.driveDate)) {
+      throw new AppError(
+        400,
+        'Registration deadline must be before the end of the drive date (India time).',
+      );
+    }
     if (input.rounds.length > 0) {
       validateRoundList(input.rounds);
     }
@@ -701,6 +824,46 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     }
   });
 
+  router.post('/drives/:id/eligibility-check', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const input = eligibilityCheckSchema.parse(req.body ?? {});
+
+    const driveRes = await deps.db.query<{ max_arrears: number | null }>(
+      'SELECT max_arrears FROM drives WHERE id = $1 AND deleted_at IS NULL',
+      [driveId],
+    );
+    if (!driveRes.rows[0]) {
+      throw new AppError(404, 'Drive not found.');
+    }
+
+    const [deptRes, batchRes] = await Promise.all([
+      input.departmentIds !== undefined
+        ? Promise.resolve({ rows: input.departmentIds.map((id) => ({ department_id: id })) })
+        : deps.db.query<{ department_id: number }>(
+            'SELECT department_id FROM drive_departments WHERE drive_id = $1',
+            [driveId],
+          ),
+      input.batchYears !== undefined
+        ? Promise.resolve({ rows: input.batchYears.map((y) => ({ batch_year: y })) })
+        : deps.db.query<{ batch_year: number }>(
+            'SELECT batch_year FROM drive_batches WHERE drive_id = $1',
+            [driveId],
+          ),
+    ]);
+
+    const affectedStudents = await findIneligibleRegisteredStudents(deps.db, driveId, {
+      departmentIds: deptRes.rows.map((r) => r.department_id),
+      batchYears: batchRes.rows.map((r) => r.batch_year),
+      maxArrears:
+        input.maxArrears !== undefined ? input.maxArrears : driveRes.rows[0].max_arrears,
+    });
+
+    res.status(200).json({
+      canSave: affectedStudents.length === 0,
+      affectedStudents,
+    });
+  });
+
   router.patch('/drives/:id', async (req, res) => {
     const driveId = parseBigIntIdString(req.params.id, 'drive ID');
     const input = updateDriveSchema.parse(req.body);
@@ -709,6 +872,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       const updated = await deps.db.withTransaction(async (client) => {
         const existingRes = await client.query<{
           title: string;
+          company_name: string;
           description: string | null;
           location: string | null;
           package_details: string | null;
@@ -723,13 +887,15 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           company_link: string | null;
           no_link_provided: boolean;
         }>(
-          `SELECT title, description, location, package_details, cgpa_note, drive_email,
-                  drive_date::text AS drive_date, deadline::text AS deadline,
-                  max_arrears, status::text AS status,
-                  registration_type::text AS registration_type, registration_url,
-                  company_link, no_link_provided
-           FROM drives
-           WHERE id = $1 AND deleted_at IS NULL`,
+          `SELECT d.title, c.name AS company_name, d.description, d.location, d.package_details,
+                  d.cgpa_note, d.drive_email,
+                  d.drive_date::text AS drive_date, d.deadline::text AS deadline,
+                  d.max_arrears, d.status::text AS status,
+                  d.registration_type::text AS registration_type, d.registration_url,
+                  d.company_link, d.no_link_provided
+           FROM drives d
+           JOIN companies c ON c.id = d.company_id
+           WHERE d.id = $1 AND d.deleted_at IS NULL`,
           [driveId],
         );
         const existing = existingRes.rows[0];
@@ -738,6 +904,22 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         }
 
         const nextRegType = input.registrationType ?? existing.registration_type;
+        if (nextRegType !== existing.registration_type) {
+          const activityRes = await client.query<{ has_activity: boolean }>(
+            `SELECT (
+               EXISTS (SELECT 1 FROM applications WHERE drive_id = $1)
+               OR EXISTS (SELECT 1 FROM drive_form_tracking WHERE drive_id = $1)
+             ) AS has_activity`,
+            [driveId],
+          );
+          if (activityRes.rows[0]?.has_activity) {
+            throw new AppError(
+              409,
+              'Cannot change registration type after students have registered or opened the form.',
+            );
+          }
+        }
+
         const nextRegUrl =
           nextRegType === 'in_portal'
             ? null
@@ -765,7 +947,57 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           input.description !== undefined ? input.description : existing.description;
         const nextDriveDate = input.driveDate ?? existing.drive_date;
         const nextDeadline = input.deadline ?? existing.deadline;
+        const nextMaxArrears =
+          input.maxArrears !== undefined ? input.maxArrears : existing.max_arrears;
 
+        if (
+          (input.deadline !== undefined || input.driveDate !== undefined) &&
+          !isDeadlineBeforeDriveDateEndIst(nextDeadline, nextDriveDate)
+        ) {
+          throw new AppError(
+            400,
+            'Registration deadline must be before the end of the drive date (India time).',
+          );
+        }
+
+        // Rule 4: refuse eligibility changes that would disqualify active registered students.
+        if (
+          input.departmentIds !== undefined ||
+          input.batchYears !== undefined ||
+          input.maxArrears !== undefined
+        ) {
+          const [curDepts, curBatches] = await Promise.all([
+            input.departmentIds !== undefined
+              ? Promise.resolve({ rows: input.departmentIds.map((id) => ({ department_id: id })) })
+              : client.query<{ department_id: number }>(
+                  'SELECT department_id FROM drive_departments WHERE drive_id = $1',
+                  [driveId],
+                ),
+            input.batchYears !== undefined
+              ? Promise.resolve({ rows: input.batchYears.map((y) => ({ batch_year: y })) })
+              : client.query<{ batch_year: number }>(
+                  'SELECT batch_year FROM drive_batches WHERE drive_id = $1',
+                  [driveId],
+                ),
+          ]);
+          const affectedStudents = await findIneligibleRegisteredStudents(client, driveId, {
+            departmentIds: curDepts.rows.map((r) => r.department_id),
+            batchYears: curBatches.rows.map((r) => r.batch_year),
+            maxArrears: nextMaxArrears,
+          });
+          if (affectedStudents.length > 0) {
+            throw new AppError(
+              409,
+              `Cannot save eligibility change: ${affectedStudents.length} registered ${affectedStudents.length === 1 ? 'student' : 'students'} would become ineligible. Resolve these registrations or adjust the criteria first.`,
+              {
+                code: 'eligibility_conflict',
+                details: { affectedStudents },
+              },
+            );
+          }
+        }
+
+        const nextTitle = input.title ?? existing.title;
         await client.query(
           `UPDATE drives
            SET title = $2, description = $3, location = $4, package_details = $5,
@@ -775,7 +1007,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
            WHERE id = $1`,
           [
             driveId,
-            input.title ?? existing.title,
+            nextTitle,
             nextDescription,
             input.location !== undefined ? input.location : existing.location,
             input.packageDetails !== undefined ? input.packageDetails : existing.package_details,
@@ -783,7 +1015,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.driveEmail !== undefined ? input.driveEmail : existing.drive_email,
             nextDriveDate,
             nextDeadline,
-            input.maxArrears !== undefined ? input.maxArrears : existing.max_arrears,
+            nextMaxArrears,
             nextRegType,
             nextRegUrl,
             nextCompanyLink,
@@ -810,8 +1042,29 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           }
         }
 
+        const driveDateChanged = nextDriveDate !== existing.drive_date;
+        const deadlineChanged =
+          new Date(nextDeadline).getTime() !== new Date(existing.deadline).getTime();
+
         let notifiedStudents = 0;
+        let scheduleNotifiedStudents = 0;
         if (existing.status === 'published') {
+          if (driveDateChanged || deadlineChanged) {
+            const parts: string[] = [];
+            if (driveDateChanged) {
+              parts.push(`drive date changed to ${formatIndiaDate(nextDriveDate)}`);
+            }
+            if (deadlineChanged) {
+              parts.push(`deadline changed to ${formatIndiaDateTime(nextDeadline)}`);
+            }
+            scheduleNotifiedStudents = await enqueueRegisteredStudentsNotification(client, {
+              driveId,
+              subject: `Schedule updated: ${existing.company_name} — ${nextTitle}`,
+              message: `Schedule updated for ${existing.company_name} — ${nextTitle}: ${parts.join(' and ')}.`,
+              eventKey: `drive_schedule_changed:${driveId}:${nextDriveDate}:${new Date(nextDeadline).toISOString()}`,
+            });
+          }
+
           const openCheck = await client.query<{ is_open: boolean }>(
             'SELECT (deadline >= now()) AS is_open FROM drives WHERE id = $1 AND deleted_at IS NULL',
             [driveId],
@@ -838,9 +1091,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'drive.updated',
-          details: { driveId, notifiedStudents },
+          details: { driveId, notifiedStudents, scheduleNotifiedStudents, driveDateChanged, deadlineChanged },
         });
-        return { id: driveId, notifiedStudents, warnings };
+        return { id: driveId, notifiedStudents, scheduleNotifiedStudents, warnings };
       });
 
       res.status(200).json({ drive: updated });
@@ -857,12 +1110,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     const input = changeDriveStatusSchema.parse(req.body);
 
     const updated = await deps.db.withTransaction(async (client) => {
-      const existingRes = await client.query<{ status: string }>(
-        'SELECT status::text AS status FROM drives WHERE id = $1 AND deleted_at IS NULL',
+      const existingRes = await client.query<{ status: string; title: string; company_name: string }>(
+        `SELECT d.status::text AS status, d.title, c.name AS company_name
+         FROM drives d
+         JOIN companies c ON c.id = d.company_id
+         WHERE d.id = $1 AND d.deleted_at IS NULL`,
         [driveId],
       );
-      const current = existingRes.rows[0]?.status;
-      if (!current) {
+      const currentRow = existingRes.rows[0];
+      const current = currentRow?.status;
+      if (!current || !currentRow) {
         throw new AppError(404, 'Drive not found.');
       }
 
@@ -924,6 +1181,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       let notifiedStudents = 0;
       if (input.status === 'published') {
         notifiedStudents = await enqueueDrivePublishedNotifications(client, driveId);
+      } else if (current === 'published' && input.status === 'cancelled') {
+        notifiedStudents = await enqueueRegisteredStudentsNotification(client, {
+          driveId,
+          subject: `Drive cancelled: ${currentRow.company_name} — ${currentRow.title}`,
+          message: `The drive ${currentRow.company_name} — ${currentRow.title} has been cancelled by the placement office.`,
+          eventKey: `drive_cancelled:${driveId}`,
+        });
       }
 
       await writeAuditLog(client, {
@@ -1061,7 +1325,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         }>(
           `SELECT id::text AS id, round_no, name, is_final
            FROM drive_rounds
-           WHERE drive_id = $1
+           WHERE drive_id = $1 AND deleted_at IS NULL
            ORDER BY round_no ASC`,
           [driveId],
         );
@@ -1636,11 +1900,24 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
       try {
         const result = await deps.db.withTransaction(async (client) => {
-          const roundCheck = await client.query(
-            'SELECT 1 FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
+          const driveStatusRes = await client.query<{ status: string; deleted_at: string | null }>(
+            'SELECT status::text AS status, deleted_at::text AS deleted_at FROM drives WHERE id = $1',
+            [driveId],
+          );
+          const driveRow = driveStatusRes.rows[0];
+          if (!driveRow || driveRow.deleted_at !== null) {
+            throw new AppError(404, 'Drive not found.');
+          }
+          if (driveRow.status !== 'published' && driveRow.status !== 'closed') {
+            throw new AppError(400, 'Results can only be managed for published or closed drives.');
+          }
+
+          const roundRes = await client.query<{ id: string; round_no: number }>(
+            'SELECT id::text AS id, round_no FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
             [roundId, driveId],
           );
-          if (!roundCheck.rows[0]) {
+          const targetRound = roundRes.rows[0];
+          if (!targetRound) {
             throw new AppError(404, 'Round not found for this drive.');
           }
 
@@ -1674,6 +1951,54 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
               400,
               'Results can only be recorded for Submitted or Confirmed students on company form drives.',
             );
+          }
+
+          // Rule 6a: all earlier active rounds must be cleared first.
+          const earlierRes = await client.query<{
+            round_no: number;
+            name: string;
+            outcome: string | null;
+          }>(
+            `SELECT dr.round_no, dr.name, rr.outcome::text AS outcome
+             FROM drive_rounds dr
+             LEFT JOIN round_results rr
+               ON rr.round_id = dr.id AND rr.application_id = $2 AND rr.deleted_at IS NULL
+             WHERE dr.drive_id = $1 AND dr.deleted_at IS NULL AND dr.round_no < $3
+             ORDER BY dr.round_no ASC`,
+            [driveId, applicationId, targetRound.round_no],
+          );
+          const missingEarlier = earlierRes.rows.filter((r) => r.outcome !== 'cleared');
+          if (missingEarlier.length > 0) {
+            const labels = missingEarlier.map(
+              (r) => `Round ${r.round_no} (${r.name}: ${r.outcome ?? 'no result'})`,
+            );
+            throw new AppError(
+              400,
+              `Earlier round(s) must be cleared first: ${labels.join(', ')}.`,
+            );
+          }
+
+          // Rule 6b: cannot change an earlier round to not_cleared/absent while later round results exist.
+          if (input.outcome !== 'cleared') {
+            const laterRes = await client.query<{ round_no: number; name: string }>(
+              `SELECT dr.round_no, dr.name
+               FROM round_results rr
+               JOIN drive_rounds dr ON dr.id = rr.round_id
+               WHERE rr.drive_id = $1
+                 AND rr.application_id = $2
+                 AND rr.deleted_at IS NULL
+                 AND dr.deleted_at IS NULL
+                 AND dr.round_no > $3
+               ORDER BY dr.round_no ASC`,
+              [driveId, applicationId, targetRound.round_no],
+            );
+            if (laterRes.rows.length > 0) {
+              const labels = laterRes.rows.map((r) => `Round ${r.round_no} (${r.name})`);
+              throw new AppError(
+                409,
+                `Cannot change Round ${targetRound.round_no} to ${input.outcome} while later round result(s) exist (${labels.join(', ')}). Delete those later round results first.`,
+              );
+            }
           }
 
           await client.query(
@@ -1728,6 +2053,47 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       const applicationId = parseBigIntIdString(req.params.applicationId, 'application ID');
 
       const result = await deps.db.withTransaction(async (client) => {
+        const driveStatusRes = await client.query<{ status: string; deleted_at: string | null }>(
+          'SELECT status::text AS status, deleted_at::text AS deleted_at FROM drives WHERE id = $1',
+          [driveId],
+        );
+        const driveRow = driveStatusRes.rows[0];
+        if (!driveRow || driveRow.deleted_at !== null) {
+          throw new AppError(404, 'Drive not found.');
+        }
+        if (driveRow.status !== 'published' && driveRow.status !== 'closed') {
+          throw new AppError(400, 'Results can only be managed for published or closed drives.');
+        }
+
+        const roundRes = await client.query<{ round_no: number }>(
+          'SELECT round_no FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
+          [roundId, driveId],
+        );
+        const targetRound = roundRes.rows[0];
+        if (!targetRound) {
+          throw new AppError(404, 'Round not found for this drive.');
+        }
+
+        const laterRes = await client.query<{ round_no: number; name: string }>(
+          `SELECT dr.round_no, dr.name
+           FROM round_results rr
+           JOIN drive_rounds dr ON dr.id = rr.round_id
+           WHERE rr.drive_id = $1
+             AND rr.application_id = $2
+             AND rr.deleted_at IS NULL
+             AND dr.deleted_at IS NULL
+             AND dr.round_no > $3
+           ORDER BY dr.round_no ASC`,
+          [driveId, applicationId, targetRound.round_no],
+        );
+        if (laterRes.rows.length > 0) {
+          const labels = laterRes.rows.map((r) => `Round ${r.round_no} (${r.name})`);
+          throw new AppError(
+            409,
+            `Cannot delete Round ${targetRound.round_no} result while later round result(s) exist (${labels.join(', ')}). Delete those later round results first.`,
+          );
+        }
+
         const deleted = await client.query(
           `UPDATE round_results
            SET deleted_at = now()

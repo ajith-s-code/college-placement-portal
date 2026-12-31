@@ -53,6 +53,7 @@ interface DriveDetail {
   registrationUrl: string | null;
   companyLink: string | null;
   noLinkProvided: boolean;
+  canChangeRegistrationType?: boolean;
   publishWarnings?: string[];
   matchingStudentCount?: number;
   consentedExportCount?: number;
@@ -119,6 +120,7 @@ export function OfficerDriveDetailPage({
   const [editDeptIds, setEditDeptIds] = useState<number[]>([]);
   const [editBatchesText, setEditBatchesText] = useState('');
   const [editMaxArrears, setEditMaxArrears] = useState('');
+  const [editDriveDate, setEditDriveDate] = useState('');
   const [editDeadlineLocal, setEditDeadlineLocal] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editLocation, setEditLocation] = useState('');
@@ -128,6 +130,18 @@ export function OfficerDriveDetailPage({
   const [editRegUrl, setEditRegUrl] = useState('');
   const [editCompanyLink, setEditCompanyLink] = useState('');
   const [editNoLink, setEditNoLink] = useState(false);
+  const [eligibilityConflicts, setEligibilityConflicts] = useState<
+    Array<{
+      applicationId: string;
+      registerNo: string;
+      name: string;
+      departmentName: string;
+      departmentStream: 'aided' | 'unaided';
+      batchYear: number;
+      arrears: number;
+      reasons: string[];
+    }>
+  >([]);
 
   // Optional drive images & Next steps state
   const [newDriveImages, setNewDriveImages] = useState<File[]>([]);
@@ -162,6 +176,7 @@ export function OfficerDriveDetailPage({
       setEditDeptIds(d.departments.map((dep) => dep.id));
       setEditBatchesText(d.batchYears.join(', '));
       setEditMaxArrears(d.maxArrears === null ? '' : String(d.maxArrears));
+      setEditDriveDate(d.driveDate);
       setEditDeadlineLocal(toDatetimeLocalValue(d.deadline));
       setEditDescription(d.description ?? '');
       setEditLocation(d.location ?? '');
@@ -198,6 +213,7 @@ export function OfficerDriveDetailPage({
     if (!drive) return;
     setError(null);
     setSuccess(null);
+    setEligibilityConflicts([]);
 
     const parsedBatches = editBatchesText
       .split(',')
@@ -207,20 +223,32 @@ export function OfficerDriveDetailPage({
     setBusy(true);
     try {
       const res = await apiRequest<{
-        drive: { id: string; notifiedStudents?: number; warnings?: string[] };
+        drive: {
+          id: string;
+          notifiedStudents?: number;
+          scheduleNotifiedStudents?: number;
+          warnings?: string[];
+        };
       }>(`/api/officer/drives/${drive.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           departmentIds: editDeptIds,
           batchYears: parsedBatches,
           maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
+          driveDate: editDriveDate || undefined,
           deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
           description: editDescription.trim() || null,
           location: editLocation.trim() || null,
           packageDetails: editPackage.trim() || null,
           cgpaNote: editCgpaNote.trim() || null,
-          registrationType: editRegType,
-          registrationUrl: editRegType === 'company_form' ? editRegUrl.trim() : null,
+          registrationType:
+            drive.canChangeRegistrationType === false ? undefined : editRegType,
+          registrationUrl:
+            drive.canChangeRegistrationType === false
+              ? undefined
+              : editRegType === 'company_form'
+                ? editRegUrl.trim()
+                : null,
           companyLink:
             editRegType === 'in_portal' && !editNoLink && editCompanyLink.trim()
               ? editCompanyLink.trim()
@@ -231,15 +259,36 @@ export function OfficerDriveDetailPage({
       setShowEdit(false);
       await loadDrive(false);
       const count = res.drive.notifiedStudents ?? 0;
+      const schedCount = res.drive.scheduleNotifiedStudents ?? 0;
       const warnCount = res.drive.warnings?.length ?? 0;
-      setSuccess(
-        count > 0
-          ? `Drive updated. Notified ${count} newly eligible ${count === 1 ? 'student' : 'students'}.`
-          : warnCount > 0
-            ? 'Drive updated. See warning below for missing publish details.'
-            : 'Drive updated.',
-      );
+      const parts = ['Drive updated.'];
+      if (schedCount > 0) {
+        parts.push(
+          `Notified ${schedCount} registered ${schedCount === 1 ? 'student' : 'students'} of the schedule change.`,
+        );
+      }
+      if (count > 0) {
+        parts.push(
+          `Notified ${count} newly eligible ${count === 1 ? 'student' : 'students'}.`,
+        );
+      }
+      if (warnCount > 0) {
+        parts.push('See warning below for missing publish details.');
+      }
+      setSuccess(parts.join(' '));
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.code === 'eligibility_conflict' &&
+        typeof err.details === 'object' &&
+        err.details !== null &&
+        'affectedStudents' in err.details &&
+        Array.isArray((err.details as { affectedStudents: unknown }).affectedStudents)
+      ) {
+        setEligibilityConflicts(
+          (err.details as { affectedStudents: typeof eligibilityConflicts }).affectedStudents,
+        );
+      }
       setError(err instanceof ApiError ? err.message : 'Could not update eligibility.');
     } finally {
       setBusy(false);
@@ -252,16 +301,21 @@ export function OfficerDriveDetailPage({
     setSuccess(null);
     setBusy(true);
     try {
-      await apiRequest(`/api/officer/drives/${drive.id}/status`, {
+      const res = await apiRequest<{
+        drive: { id: string; status: string; notifiedStudents?: number };
+      }>(`/api/officer/drives/${drive.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ status: nextStatus }),
       });
       setConfirmStatus(null);
       await loadDrive(false);
+      const count = res.drive.notifiedStudents ?? 0;
       setSuccess(
         nextStatus === 'published'
           ? 'Drive published. Eligible students notified.'
-          : `Drive marked ${nextStatus}.`,
+          : nextStatus === 'cancelled' && count > 0
+            ? `Drive cancelled. ${count} registered ${count === 1 ? 'student' : 'students'} notified.`
+            : `Drive marked ${nextStatus}.`,
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update drive status.');
@@ -696,7 +750,7 @@ export function OfficerDriveDetailPage({
                   onSubmit={(e) => void handleSaveEligibility(e)}
                   className="mt-5 space-y-4 border-t border-rule pt-4"
                 >
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <label htmlFor="edit-batches" className="block text-sm font-semibold text-ink">
                         Batch years (comma-separated)
@@ -723,6 +777,18 @@ export function OfficerDriveDetailPage({
                       />
                     </div>
                     <div>
+                      <label htmlFor="edit-drive-date" className="block text-sm font-semibold text-ink">
+                        Drive date
+                      </label>
+                      <input
+                        id="edit-drive-date"
+                        type="date"
+                        value={editDriveDate}
+                        onChange={(e) => setEditDriveDate(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
                       <label htmlFor="edit-deadline" className="block text-sm font-semibold text-ink">
                         Deadline
                       </label>
@@ -743,13 +809,19 @@ export function OfficerDriveDetailPage({
                       </label>
                       <select
                         id="edit-reg-type"
+                        disabled={drive.canChangeRegistrationType === false}
                         value={editRegType}
                         onChange={(e) => setEditRegType(e.target.value as 'in_portal' | 'company_form')}
-                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm disabled:bg-surface-alt disabled:opacity-70"
                       >
                         <option value="in_portal">In portal</option>
                         <option value="company_form">Company form</option>
                       </select>
+                      {drive.canChangeRegistrationType === false && (
+                        <p className="mt-1 text-xs text-slate-muted">
+                          Locked because students have already registered or opened the form.
+                        </p>
+                      )}
                     </div>
                     {editRegType === 'company_form' ? (
                       <div>
@@ -854,6 +926,45 @@ export function OfficerDriveDetailPage({
                     onChange={setEditDeptIds}
                   />
 
+                  {eligibilityConflicts.length > 0 && (
+                    <div
+                      role="alert"
+                      className="space-y-2 border border-red/50 border-l-4 border-l-red bg-surface-alt px-4 py-3"
+                    >
+                      <p className="text-sm font-bold text-red">
+                        Cannot save: these registered students would become ineligible
+                      </p>
+                      <div className="overflow-x-auto border border-rule bg-paper">
+                        <table className="w-full min-w-[480px] text-left text-xs">
+                          <thead className="border-b border-rule bg-surface-alt">
+                            <tr>
+                              <th className="px-3 py-2 font-semibold text-ink">Register no</th>
+                              <th className="px-3 py-2 font-semibold text-ink">Student</th>
+                              <th className="px-3 py-2 font-semibold text-ink">Course / Batch / Arrears</th>
+                              <th className="px-3 py-2 font-semibold text-ink">Reason</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-rule">
+                            {eligibilityConflicts.map((s) => (
+                              <tr key={s.applicationId}>
+                                <td className="px-3 py-2 font-semibold text-ink">{s.registerNo}</td>
+                                <td className="px-3 py-2 text-ink">{s.name}</td>
+                                <td className="px-3 py-2 text-ink">
+                                  {formatCourseStandalone({
+                                    name: s.departmentName,
+                                    stream: s.departmentStream,
+                                  })}{' '}
+                                  · {s.batchYear} · {s.arrears} arrears
+                                </td>
+                                <td className="px-3 py-2 text-red">{s.reasons.join('; ')}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex gap-2">
                     <button
                       type="submit"
@@ -926,7 +1037,9 @@ export function OfficerDriveDetailPage({
                     </>
                   ) : (
                     <p className="text-sm font-semibold text-ink">
-                      Change drive status to {confirmStatus}?
+                      {confirmStatus === 'cancelled' && drive.status === 'published'
+                        ? 'Cancel this published drive? Registered students will be notified.'
+                        : `Change drive status to ${confirmStatus}?`}
                     </p>
                   )}
 

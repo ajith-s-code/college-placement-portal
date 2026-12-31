@@ -1,5 +1,6 @@
 import type { DbClient, DbPool } from '../db/types.js';
 import { enqueueNotification } from '../notifications/enqueue.js';
+import { isDeadlineBeforeDriveDateEndIst } from '../utils/time.js';
 
 export const MAX_DRIVE_IMAGES = 5;
 export const MAX_NEXT_STEP_IMAGES = 3;
@@ -245,6 +246,13 @@ export function getDrivePublishWarnings(input: DrivePublishCheckInput): string[]
   }
   if (!input.deadline?.trim()) {
     warnings.push('Registration deadline is required.');
+  }
+  if (
+    input.driveDate?.trim() &&
+    input.deadline?.trim() &&
+    !isDeadlineBeforeDriveDateEndIst(input.deadline, input.driveDate)
+  ) {
+    warnings.push('Registration deadline must be before the end of the drive date (India time).');
   }
   if (!input.description?.trim()) {
     warnings.push('Company / job description is required.');

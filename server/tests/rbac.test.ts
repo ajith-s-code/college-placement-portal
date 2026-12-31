@@ -275,6 +275,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /officer/drives/:id', method: 'get', path: `/api/officer/drives/${fx.cseDriveId}`, allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives', method: 'post', path: '/api/officer/drives', allowed: ['admin', 'super_admin'], body: {} },
       { label: 'PATCH /officer/drives/:id', method: 'patch', path: `/api/officer/drives/${fx.cseDriveId}`, allowed: ['admin', 'super_admin'], body: {} },
+      { label: 'POST /officer/drives/:id/eligibility-check', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/eligibility-check`, allowed: ['admin', 'super_admin'], body: {} },
       { label: 'DELETE /officer/drives/:id', method: 'delete', path: '/api/officer/drives/999999', allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives/:id/status', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/status`, allowed: ['admin', 'super_admin'], body: {} },
       { label: 'PUT /officer/drives/:id/rounds', method: 'put', path: `/api/officer/drives/${fx.cseDriveId}/rounds`, allowed: ['admin', 'super_admin'], body: {} },

@@ -221,6 +221,10 @@ export function OfficerResultsPage({
     }
   };
 
+  const selectedDrive = drives.find((d) => d.id === selectedDriveId) ?? null;
+  const resultsAllowed =
+    !selectedDrive || selectedDrive.status === 'published' || selectedDrive.status === 'closed';
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -258,7 +262,7 @@ export function OfficerResultsPage({
                 >
                   {drives.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.companyName} — {d.title}
+                      {d.companyName} — {d.title} ({d.status.charAt(0).toUpperCase() + d.status.slice(1)})
                     </option>
                   ))}
                 </select>
@@ -286,6 +290,16 @@ export function OfficerResultsPage({
                 </select>
               </div>
             </section>
+
+            {selectedDrive && !resultsAllowed && (
+              <div
+                role="alert"
+                className="border border-ink bg-amber px-4 py-3 text-sm font-semibold text-ink"
+              >
+                Results can only be managed for published or closed drives (this drive is{' '}
+                {selectedDrive.status}).
+              </div>
+            )}
 
             {/* 2-step CSV Results Upload */}
             <section className="border border-ink bg-paper">
@@ -322,7 +336,7 @@ export function OfficerResultsPage({
                   </div>
                   <button
                     type="submit"
-                    disabled={busy || !csvFile || !selectedRoundId}
+                    disabled={busy || !csvFile || !selectedRoundId || !resultsAllowed}
                     className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] border border-ink bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
                   >
                     <Upload className="h-4 w-4" aria-hidden="true" />
@@ -485,7 +499,7 @@ export function OfficerResultsPage({
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusFlap status={a.status} />
-                          {a.status !== 'withdrawn' && selectedRoundId && (
+                          {a.status !== 'withdrawn' && selectedRoundId && resultsAllowed && (
                             <>
                               <button
                                 type="button"

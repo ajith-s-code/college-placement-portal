@@ -237,14 +237,38 @@ export async function previewResultsCsv(
     maxRows: number;
   },
 ): Promise<ResultsCsvPreview> {
-  const roundRes = await client.query<{ id: string; is_final: boolean }>(
-    'SELECT id::text AS id, is_final FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
+  const driveInfoRes = await client.query<{
+    registration_type: 'in_portal' | 'company_form';
+    status: string;
+    deleted_at: string | null;
+  }>(
+    'SELECT registration_type::text AS registration_type, status::text AS status, deleted_at::text AS deleted_at FROM drives WHERE id = $1',
+    [params.driveId],
+  );
+  const driveInfo = driveInfoRes.rows[0];
+  if (!driveInfo || driveInfo.deleted_at !== null) {
+    throw new AppError(404, 'Drive not found.');
+  }
+  if (driveInfo.status !== 'published' && driveInfo.status !== 'closed') {
+    throw new AppError(400, 'Results can only be managed for published or closed drives.');
+  }
+  const isCompanyForm = driveInfo.registration_type === 'company_form';
+
+  const roundRes = await client.query<{ id: string; round_no: number; name: string; is_final: boolean }>(
+    'SELECT id::text AS id, round_no, name, is_final FROM drive_rounds WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL',
     [params.roundId, params.driveId],
   );
   const round = roundRes.rows[0];
   if (!round) {
     throw new AppError(404, 'Round not found for this drive.');
   }
+
+  const allRoundsRes = await client.query<{ id: string; round_no: number; name: string }>(
+    'SELECT id::text AS id, round_no, name FROM drive_rounds WHERE drive_id = $1 AND deleted_at IS NULL ORDER BY round_no ASC',
+    [params.driveId],
+  );
+  const earlierRounds = allRoundsRes.rows.filter((r) => r.round_no < round.round_no);
+  const laterRounds = allRoundsRes.rows.filter((r) => r.round_no > round.round_no);
 
   const rawText = params.csvBuffer.toString('utf8').replace(/^\uFEFF/, '');
   let records: Array<Record<string, unknown>>;
@@ -275,11 +299,6 @@ export async function previewResultsCsv(
     throw new AppError(400, `Results CSV exceeds maximum of ${params.maxRows} rows.`);
   }
 
-  const driveInfoRes = await client.query<{ registration_type: 'in_portal' | 'company_form' }>(
-    'SELECT registration_type::text AS registration_type FROM drives WHERE id = $1',
-    [params.driveId],
-  );
-  const isCompanyForm = driveInfoRes.rows[0]?.registration_type === 'company_form';
 
   const appsRes = await client.query<{
     application_id: string;
@@ -409,8 +428,45 @@ export async function previewResultsCsv(
       continue;
     }
 
-    coveredAppIds.add(app.application_id);
     const currentResults = existingByApp.get(app.application_id) ?? [];
+
+    // Rule 6a: every earlier active round must have outcome 'cleared'.
+    const missingOrUnclearEarlier = earlierRounds.filter((er) => {
+      const existingEarlier = currentResults.find((r) => r.roundId === er.id);
+      return existingEarlier?.outcome !== 'cleared';
+    });
+    if (missingOrUnclearEarlier.length > 0) {
+      const labels = missingOrUnclearEarlier.map((er) => {
+        const cur = currentResults.find((r) => r.roundId === er.id)?.outcome;
+        return `Round ${er.round_no} (${er.name}: ${cur ?? 'no result'})`;
+      });
+      mismatches.push({
+        rowNumber,
+        registerNo: regNo,
+        outcome,
+        reason: `Earlier round(s) must be cleared first: ${labels.join(', ')}.`,
+      });
+      continue;
+    }
+
+    // Rule 6b: cannot change an earlier round to not_cleared/absent while later-round results exist.
+    if (outcome !== 'cleared') {
+      const existingLater = laterRounds.filter((lr) =>
+        currentResults.some((r) => r.roundId === lr.id),
+      );
+      if (existingLater.length > 0) {
+        const labels = existingLater.map((lr) => `Round ${lr.round_no} (${lr.name})`);
+        mismatches.push({
+          rowNumber,
+          registerNo: regNo,
+          outcome,
+          reason: `Later round result(s) already exist (${labels.join(', ')}). Delete those later round results before changing Round ${round.round_no} to ${outcome}.`,
+        });
+        continue;
+      }
+    }
+
+    coveredAppIds.add(app.application_id);
     const previousEntry = currentResults.find((r) => r.roundId === round.id);
     const mergedResults: RoundOutcomeItem[] = [
       ...currentResults.filter((r) => r.roundId !== round.id),
