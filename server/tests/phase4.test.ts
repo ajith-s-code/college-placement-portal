@@ -12,6 +12,7 @@ import { NotificationWorker } from '../src/notifications/worker.js';
 import { formatIndiaDateTime } from '../src/utils/time.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const FAKE_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8');
 
@@ -51,6 +52,7 @@ async function setupWorld() {
     MAX_PREP_FILE_BYTES: 1024 * 1024,
     MAX_CSV_BYTES: 1024 * 1024,
     MAX_CSV_ROWS: 100,
+    MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
   };
 
   const app = createApp({
@@ -111,7 +113,8 @@ async function setupWorld() {
     const agent = request.agent(app);
     const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
     expect(res.status).toBe(200);
-    return { agent, csrf: res.body.csrfToken as string };
+    const mfa = await completeMfaIfRequired(agent, res.body);
+    return { agent, csrf: mfa.csrfToken };
   };
 
   return { db, app, storage, mailer, cseId, s1, s2, s3, s4, sWithdrawn, sInelig, login };

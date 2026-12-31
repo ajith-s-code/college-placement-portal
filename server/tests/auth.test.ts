@@ -9,6 +9,7 @@ import type { DbPool } from '../src/db/types.js';
 import { createMailer, type Mailer } from '../src/mail/mailer.js';
 import { NotificationWorker } from '../src/notifications/worker.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const TEST_ENV: CreateAppOptions['env'] = {
   APP_BASE_URL: 'http://localhost:5173',
@@ -34,6 +35,7 @@ const TEST_ENV: CreateAppOptions['env'] = {
   MAX_PREP_FILE_BYTES: 15 * 1024 * 1024,
   MAX_CSV_BYTES: 5 * 1024 * 1024,
   MAX_CSV_ROWS: 2000,
+  MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
 };
 
 const openDbs: DbPool[] = [];
@@ -415,9 +417,10 @@ describe('activation and password reset links', () => {
     const saLogin = await saAgent
       .post('/api/auth/login')
       .send({ email: 'sa@fake.edu', password, turnstileToken: 'valid-test-token' });
+    const saMfa = await completeMfaIfRequired(saAgent, saLogin.body);
     const staffRes = await saAgent
       .post('/api/super-admin/staff')
-      .set('X-CSRF-Token', saLogin.body.csrfToken)
+      .set('X-CSRF-Token', saMfa.csrfToken)
       .send({ name: 'New Officer', email: 'off.new@fake.edu', role: 'admin' });
     expect(staffRes.status).toBe(201);
 
@@ -669,6 +672,7 @@ describe('server-side RBAC matrix and department isolation', () => {
         .post('/api/auth/login')
         .send({ email, password, turnstileToken: 'valid-test-token' });
       expect(res.status).toBe(200);
+      await completeMfaIfRequired(agent, res.body);
       return agent;
     };
 

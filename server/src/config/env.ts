@@ -88,6 +88,8 @@ export const serverEnvSchema = z.object({
   SMTP_PASS: z.string().optional(),
 
   DEMO_MODE: booleanString.default(false),
+  DEMO_OFFICER_EMAIL: z.string().trim().email().default('officer1@campus-fake.edu'),
+  MFA_ENCRYPTION_KEY: z.string().optional(),
   UPLOADS_ENABLED: booleanString.default(true),
   CRON_SECRET: z.string().optional(),
 
@@ -157,6 +159,16 @@ export function loadServerEnv(): ServerEnv {
     }
     if (!env.TURNSTILE_ENABLED || env.TURNSTILE_SECRET_KEY.startsWith('1x00000000')) {
       throw new Error('Production must enable Turnstile with a real secret key.');
+    }
+    if (!env.MFA_ENCRYPTION_KEY?.trim()) {
+      throw new Error('MFA_ENCRYPTION_KEY is required in production.');
+    }
+    // Validate key format without ever logging its value.
+    const trimmedKey = env.MFA_ENCRYPTION_KEY.trim();
+    const isValidHex = /^[0-9a-fA-F]{64}$/.test(trimmedKey);
+    const isValidB64 = Buffer.from(trimmedKey, 'base64').length === 32;
+    if (!isValidHex && !isValidB64) {
+      throw new Error('MFA_ENCRYPTION_KEY must be a 32-byte base64 or 64-char hex key.');
     }
   }
   return env;

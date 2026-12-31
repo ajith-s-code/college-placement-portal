@@ -55,7 +55,15 @@ export interface CreateAppOptions {
     | 'MAX_CSV_ROWS'
   > &
     Partial<
-      Pick<ServerEnv, 'DEMO_MODE' | 'UPLOADS_ENABLED' | 'CRON_SECRET' | 'MAX_DRIVE_IMAGE_BYTES'>
+      Pick<
+        ServerEnv,
+        | 'DEMO_MODE'
+        | 'DEMO_OFFICER_EMAIL'
+        | 'MFA_ENCRYPTION_KEY'
+        | 'UPLOADS_ENABLED'
+        | 'CRON_SECRET'
+        | 'MAX_DRIVE_IMAGE_BYTES'
+      >
     >;
   mailer?: Mailer;
   storage?: FileStorage;
@@ -149,6 +157,7 @@ export function createApp(options: CreateAppOptions): Express {
     app.patch('/api/super-admin/staff/:id', accountLocked);
     app.delete('/api/super-admin/staff/:id', accountLocked);
     app.post('/api/super-admin/staff/:id/resend-activation', accountLocked);
+    app.post('/api/super-admin/staff/:id/reset-mfa', accountLocked);
     app.patch('/api/super-admin/students/:id', accountLocked);
     app.delete('/api/super-admin/students/:id', accountLocked);
 
@@ -171,6 +180,9 @@ export function createApp(options: CreateAppOptions): Express {
       passwordResetExpiryMinutes: env.PASSWORD_RESET_EXPIRY_MINUTES,
       verifyTurnstile,
       rateLimiters,
+      mfaEncryptionKey: env.MFA_ENCRYPTION_KEY,
+      demoMode,
+      demoOfficerEmail: env.DEMO_OFFICER_EMAIL,
     }),
   );
   app.use(

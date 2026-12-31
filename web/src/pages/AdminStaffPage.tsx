@@ -31,6 +31,7 @@ interface StaffRow {
   departmentStream: 'aided' | 'unaided' | null;
   isActive: boolean;
   activatedAt: string | null;
+  mfaEnabled?: boolean;
   createdAt: string;
 }
 
@@ -63,6 +64,7 @@ export function AdminStaffPage() {
 
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmResetMfaId, setConfirmResetMfaId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadDepartments = useCallback(async () => {
@@ -218,6 +220,24 @@ export function AdminStaffPage() {
     }
   };
 
+  const handleResetMfa = async (row: StaffRow) => {
+    setError(null);
+    setSuccess(null);
+    setBusyId(row.id);
+    try {
+      await apiRequest(`/api/super-admin/staff/${row.id}/reset-mfa`, {
+        method: 'POST',
+      });
+      setConfirmResetMfaId(null);
+      await loadStaff(false);
+      setSuccess(`Two-step login reset for ${row.name}. They must set up an authenticator app on next sign-in.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reset two-step login.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -367,6 +387,7 @@ export function AdminStaffPage() {
                   const isEditing = editingId === row.id;
                   const confirmingDeactivate = confirmDeactivateId === row.id;
                   const confirmingDelete = confirmDeleteId === row.id;
+                  const confirmingResetMfa = confirmResetMfaId === row.id;
                   const deptLabel =
                     row.role === 'coordinator' && row.departmentName
                       ? formatCourseStandalone({
@@ -463,6 +484,16 @@ export function AdminStaffPage() {
                                   Pending activation
                                 </span>
                               )}
+                              {(row.role === 'admin' || row.role === 'super_admin') &&
+                                (row.mfaEnabled ? (
+                                  <span className="rounded-[2px] border border-green/40 bg-surface-alt px-2 py-0.5 text-xs font-semibold text-green">
+                                    2-step active
+                                  </span>
+                                ) : (
+                                  <span className="rounded-[2px] border border-rule bg-surface-alt px-2 py-0.5 text-xs font-semibold text-slate-muted">
+                                    2-step pending
+                                  </span>
+                                ))}
                             </div>
                             <p className="text-sm text-slate-muted">{row.email}</p>
                             <p className="text-sm text-ink">
@@ -502,6 +533,22 @@ export function AdminStaffPage() {
                                 Resend link
                               </button>
                             )}
+                            {currentUser?.id !== row.id &&
+                              (row.role === 'admin' || row.role === 'super_admin') &&
+                              row.mfaEnabled && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === row.id}
+                                  onClick={() => {
+                                    setConfirmDeactivateId(null);
+                                    setConfirmDeleteId(null);
+                                    setConfirmResetMfaId(row.id);
+                                  }}
+                                  className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt disabled:opacity-60"
+                                >
+                                  Reset 2-step login
+                                </button>
+                              )}
                             {currentUser?.id !== row.id &&
                               (row.isActive ? (
                                 <button
@@ -558,6 +605,33 @@ export function AdminStaffPage() {
                             <button
                               type="button"
                               onClick={() => setConfirmDeactivateId(null)}
+                              className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {confirmingResetMfa && (
+                        <div className="flex flex-col gap-3 border border-amber border-l-4 border-l-amber bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                          <p className="text-sm text-ink">
+                            Reset two-step login for <strong>{row.name}</strong>? Their active
+                            sessions will end, old recovery codes will stop working, and they must
+                            set up a new authenticator app next time they sign in.
+                          </p>
+                          <div className="flex shrink-0 gap-2">
+                            <button
+                              type="button"
+                              disabled={busyId === row.id}
+                              onClick={() => void handleResetMfa(row)}
+                              className="min-h-[38px] rounded-[2px] bg-board px-3 py-1 text-sm font-semibold text-paper hover:bg-ink disabled:opacity-60"
+                            >
+                              Confirm reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmResetMfaId(null)}
                               className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
                             >
                               Cancel

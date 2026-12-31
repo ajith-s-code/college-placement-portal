@@ -388,6 +388,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       department_stream: 'aided' | 'unaided' | null;
       is_active: boolean;
       activated_at: string | null;
+      mfa_enabled: boolean;
       created_at: string;
     }>(
       `SELECT
@@ -401,6 +402,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
          d.stream::text AS department_stream,
          u.is_active,
          u.activated_at::text AS activated_at,
+         u.mfa_enabled,
          u.created_at::text AS created_at
        FROM users u
        LEFT JOIN departments d ON d.id = u.department_id
@@ -423,6 +425,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           departmentStream: r.department_stream,
           isActive: r.is_active,
           activatedAt: r.activated_at,
+          mfaEnabled: r.mfa_enabled,
           createdAt: r.created_at,
         })),
         Number(totalRes.rows[0]!.count),
@@ -692,6 +695,55 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
       }
       throw err;
     }
+  });
+
+  // Reset two-step login for a lost authenticator device (cannot reset own account).
+  router.post('/staff/:id/reset-mfa', async (req, res) => {
+    const targetId = parseBigIntIdString(req.params.id, 'staff ID');
+    if (targetId === req.auth!.user.id) {
+      throw new AppError(400, 'You cannot reset your own two-step login from here.');
+    }
+
+    const revokedSessions = await deps.db.withTransaction(async (client) => {
+      const targetRes = await client.query<{ id: string; role: string; email: string }>(
+        `SELECT id::text AS id, role::text AS role, email
+         FROM users
+         WHERE id = $1 AND role IN ('super_admin', 'admin') AND deleted_at IS NULL
+         FOR UPDATE`,
+        [targetId],
+      );
+      const target = targetRes.rows[0];
+      if (!target) {
+        throw new AppError(404, 'Placement Officer or Super Admin account not found.');
+      }
+
+      await client.query(
+        `UPDATE users
+         SET mfa_enabled = FALSE,
+             mfa_secret_encrypted = NULL,
+             mfa_pending_secret_encrypted = NULL,
+             mfa_enrolled_at = NULL,
+             mfa_last_used_step = NULL,
+             mfa_failed_attempts = 0,
+             mfa_locked_until = NULL
+         WHERE id = $1`,
+        [targetId],
+      );
+      await client.query('DELETE FROM mfa_recovery_codes WHERE user_id = $1', [targetId]);
+      const revoked = await revokeAllUserSessions(client, targetId);
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'auth.mfa_reset_by_admin',
+        details: { targetUserId: targetId, role: target.role, revokedSessions: revoked },
+      });
+      return revoked;
+    });
+
+    res.status(200).json({
+      message: 'Two-step login reset. They must set up an authenticator app on next sign-in.',
+      revokedSessions,
+    });
   });
 
   // Soft-delete deactivated staff: removes from staff list and frees their email

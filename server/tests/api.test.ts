@@ -11,6 +11,7 @@ import { createMailer } from '../src/mail/mailer.js';
 import { NotificationWorker } from '../src/notifications/worker.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const FAKE_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8');
 const FAKE_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
@@ -57,6 +58,7 @@ async function setupWorld(overrides?: {
     MAX_PREP_FILE_BYTES: 1024 * 1024,
     MAX_CSV_BYTES: overrides?.maxCsvBytes ?? 1024 * 1024,
     MAX_CSV_ROWS: overrides?.maxCsvRows ?? 50,
+    MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
   };
 
   const app = createApp({
@@ -179,7 +181,8 @@ async function setupWorld(overrides?: {
       .post('/api/auth/login')
       .send({ email, password, turnstileToken: 'ok' });
     expect(res.status).toBe(200);
-    return { agent, csrf: res.body.csrfToken as string };
+    const mfa = await completeMfaIfRequired(agent, res.body);
+    return { agent, csrf: mfa.csrfToken };
   };
 
   return {

@@ -32,11 +32,13 @@ export function LoginPage() {
 
     setSubmitting(true);
     try {
-      const user = await login(email.trim(), password, turnstileToken);
-      if (user.mustChangePassword) {
+      const outcome = await login(email.trim(), password, turnstileToken);
+      if (outcome.mfaRequired) {
+        navigate(outcome.mfaEnrolled ? '/mfa-verify' : '/mfa-setup', { replace: true });
+      } else if (outcome.user.mustChangePassword) {
         navigate('/change-password', { replace: true });
       } else {
-        navigate(getHomePathForRole(user.role), { replace: true });
+        navigate(getHomePathForRole(outcome.user.role), { replace: true });
       }
     } catch (err) {
       setError(

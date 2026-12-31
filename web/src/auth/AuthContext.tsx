@@ -10,6 +10,13 @@ export interface AuthUser {
   role: UserRole;
   departmentId: number | null;
   mustChangePassword: boolean;
+  mfaEnabled?: boolean;
+}
+
+export interface LoginOutcome {
+  user: AuthUser;
+  mfaRequired: boolean;
+  mfaEnrolled: boolean;
 }
 
 export interface PublicAppConfig {
@@ -27,8 +34,11 @@ const DEFAULT_CONFIG: PublicAppConfig = {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
+  mfaRequired: boolean;
+  mfaEnrolled: boolean;
   config: PublicAppConfig;
-  login: (email: string, password: string, turnstileToken: string) => Promise<AuthUser>;
+  login: (email: string, password: string, turnstileToken: string) => Promise<LoginOutcome>;
+  setMfaCompleted: (nextUser: AuthUser, csrfToken?: string) => void;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
@@ -52,18 +62,29 @@ export function getHomePathForRole(role: UserRole): string {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaEnrolled, setMfaEnrolled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<PublicAppConfig>(DEFAULT_CONFIG);
 
   const refresh = useCallback(async () => {
     try {
-      const data = await apiRequest<{ user: AuthUser; csrfToken: string }>('/api/auth/me');
+      const data = await apiRequest<{
+        user: AuthUser;
+        csrfToken: string;
+        mfaRequired?: boolean;
+        mfaEnrolled?: boolean;
+      }>('/api/auth/me');
       setCsrfToken(data.csrfToken);
       setUser(data.user);
+      setMfaRequired(Boolean(data.mfaRequired));
+      setMfaEnrolled(Boolean(data.mfaEnrolled ?? data.user.mfaEnabled));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setCsrfToken(null);
         setUser(null);
+        setMfaRequired(false);
+        setMfaEnrolled(false);
       }
     } finally {
       setLoading(false);
@@ -88,13 +109,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const login = useCallback(async (email: string, password: string, turnstileToken: string) => {
-    const data = await apiRequest<{ user: AuthUser; csrfToken: string }>('/api/auth/login', {
+    const data = await apiRequest<{
+      user: AuthUser;
+      csrfToken: string;
+      mfaRequired?: boolean;
+      mfaEnrolled?: boolean;
+    }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password, turnstileToken }),
     });
+    const nextMfaRequired = Boolean(data.mfaRequired);
+    const nextMfaEnrolled = Boolean(data.mfaEnrolled ?? data.user.mfaEnabled);
     setCsrfToken(data.csrfToken);
     setUser(data.user);
-    return data.user;
+    setMfaRequired(nextMfaRequired);
+    setMfaEnrolled(nextMfaEnrolled);
+    return {
+      user: data.user,
+      mfaRequired: nextMfaRequired,
+      mfaEnrolled: nextMfaEnrolled,
+    };
+  }, []);
+
+  const setMfaCompleted = useCallback((nextUser: AuthUser, csrfToken?: string) => {
+    if (csrfToken) setCsrfToken(csrfToken);
+    setUser(nextUser);
+    setMfaRequired(false);
+    setMfaEnrolled(true);
   }, []);
 
   const logout = useCallback(async () => {
@@ -103,6 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setCsrfToken(null);
       setUser(null);
+      setMfaRequired(false);
+      setMfaEnrolled(false);
     }
   }, []);
 
@@ -115,7 +158,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, config, login, logout, refresh, changePassword }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        mfaRequired,
+        mfaEnrolled,
+        config,
+        login,
+        setMfaCompleted,
+        logout,
+        refresh,
+        changePassword,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

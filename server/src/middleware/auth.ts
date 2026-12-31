@@ -32,6 +32,14 @@ export const requirePasswordChanged: RequestHandler = (req, _res, next) => {
     next(new AppError(401, 'Please sign in to continue.', { code: 'auth_required' }));
     return;
   }
+  if (!req.auth.mfaVerified) {
+    next(
+      new AppError(403, 'Complete two-step verification before continuing.', {
+        code: 'mfa_required',
+      }),
+    );
+    return;
+  }
   if (req.auth.user.mustChangePassword) {
     next(
       new AppError(403, 'You must change your password before continuing.', {
@@ -48,6 +56,14 @@ export function requireRole(...allowedRoles: UserRole[]): RequestHandler {
   return (req, _res, next) => {
     if (!req.auth) {
       next(new AppError(401, 'Please sign in to continue.', { code: 'auth_required' }));
+      return;
+    }
+    if (!req.auth.mfaVerified) {
+      next(
+        new AppError(403, 'Complete two-step verification before continuing.', {
+          code: 'mfa_required',
+        }),
+      );
       return;
     }
     if (!allowed.has(req.auth.user.role)) {

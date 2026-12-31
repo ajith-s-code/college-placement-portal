@@ -9,6 +9,7 @@ import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const FAKE_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8');
 
@@ -58,6 +59,7 @@ async function buildFixture() {
     MAX_PREP_FILE_BYTES: 1024 * 1024,
     MAX_CSV_BYTES: 1024 * 1024,
     MAX_CSV_ROWS: 100,
+    MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
   };
 
   const storage = new LocalDiskStorage(uploadDir);
@@ -165,7 +167,8 @@ async function buildFixture() {
     const agent = request.agent(app);
     const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
     expect(res.status).toBe(200);
-    return { agent, csrf: res.body.csrfToken as string };
+    const mfa = await completeMfaIfRequired(agent, res.body);
+    return { agent, csrf: mfa.csrfToken };
   };
 
   const sessions = {
@@ -256,6 +259,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'PATCH /super-admin/staff/:id', method: 'patch', path: `/api/super-admin/staff/${fx.offId}`, allowed: ['super_admin'], body: {} },
       { label: 'DELETE /super-admin/staff/:id', method: 'delete', path: '/api/super-admin/staff/999999', allowed: ['super_admin'] },
       { label: 'POST /super-admin/staff/:id/resend-activation', method: 'post', path: `/api/super-admin/staff/${fx.offId}/resend-activation`, allowed: ['super_admin'] },
+      { label: 'POST /super-admin/staff/:id/reset-mfa', method: 'post', path: '/api/super-admin/staff/999999/reset-mfa', allowed: ['super_admin'] },
       { label: 'GET /super-admin/students', method: 'get', path: '/api/super-admin/students', allowed: ['super_admin'] },
       { label: 'POST /super-admin/students', method: 'post', path: '/api/super-admin/students', allowed: ['super_admin'], body: {} },
       { label: 'PATCH /super-admin/students/:id', method: 'patch', path: `/api/super-admin/students/${fx.stuCseId}`, allowed: ['super_admin'], body: {} },

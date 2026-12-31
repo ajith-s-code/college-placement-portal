@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('migrations', () => {
-  it('applies 001 through 018 cleanly and is idempotent on re-run', async () => {
+  it('applies 001 through 019 cleanly and is idempotent on re-run', async () => {
     const db = await track(await createTestDb());
     const dir = getMigrationsDir();
 
@@ -65,12 +65,13 @@ describe('migrations', () => {
       '016_company_form_tracking.sql',
       '017_prep_material_courses.sql',
       '018_drive_details_images_and_next_steps.sql',
+      '019_mfa_totp.sql',
     ]);
     expect(first.skipped).toEqual([]);
 
     const second = await runMigrations(db, dir);
     expect(second.applied).toEqual([]);
-    expect(second.skipped).toHaveLength(18);
+    expect(second.skipped).toHaveLength(19);
   });
 
   it('detects checksum tampering of an already-applied migration', async () => {
@@ -124,7 +125,68 @@ describe('migrations', () => {
     // Remove failing trigger and verify migrations now succeed cleanly
     await db.exec!('DROP TRIGGER trg_fail_record ON schema_migrations; DROP FUNCTION fail_record();');
     const result = await runMigrations(db, dir);
-    expect(result.applied).toHaveLength(18);
+    expect(result.applied).toHaveLength(19);
+  });
+
+  it('revokes existing Officer and Super Admin sessions during migration 019 while keeping student and coordinator sessions active', async () => {
+    const db = await track(await createTestDb());
+    const dir = getMigrationsDir();
+    const { readdir, cp } = await import('node:fs/promises');
+    const tempDir = await mkdtemp(join(tmpdir(), 'mig019-test-'));
+    try {
+      const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
+      for (const f of files.filter((x) => !x.startsWith('019_'))) {
+        await cp(join(dir, f), join(tempDir, f));
+      }
+      await runMigrations(db, tempDir);
+
+      const deptId = (
+        await db.query<{ id: number }>(
+          "INSERT INTO departments (code, name, stream) VALUES ('U-CS', 'B.Sc. Computer Science (Unaided)', 'unaided') RETURNING id",
+        )
+      ).rows[0]!.id;
+
+      const mkUser = async (email: string, role: string, dId: number | null) =>
+        (
+          await db.query<{ id: string }>(
+            `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+             VALUES ($1, $1, 'hash', $2::user_role, $3, FALSE, TRUE, now())
+             RETURNING id::text AS id`,
+            [email, role, dId],
+          )
+        ).rows[0]!.id;
+
+      const saId = await mkUser('sa019@fake.edu', 'super_admin', null);
+      const offId = await mkUser('off019@fake.edu', 'admin', null);
+      const coordId = await mkUser('coord019@fake.edu', 'coordinator', deptId);
+      const stuId = await mkUser('stu019@fake.edu', 'student', deptId);
+
+      for (const [id, uId] of [
+        ['s-sa', saId],
+        ['s-off', offId],
+        ['s-coord', coordId],
+        ['s-stu', stuId],
+      ] as const) {
+        await db.query(
+          "INSERT INTO sessions (id, user_id, csrf_token, expires_at) VALUES ($1, $2, 'csrf', now() + interval '1 day')",
+          [id, uId],
+        );
+      }
+
+      await cp(join(dir, '019_mfa_totp.sql'), join(tempDir, '019_mfa_totp.sql'));
+      await runMigrations(db, tempDir);
+
+      const rows = await db.query<{ id: string; revoked: boolean }>(
+        'SELECT id, (revoked_at IS NOT NULL) AS revoked FROM sessions ORDER BY id ASC',
+      );
+      const map = new Map(rows.rows.map((r) => [r.id, r.revoked]));
+      expect(map.get('s-sa')).toBe(true);
+      expect(map.get('s-off')).toBe(true);
+      expect(map.get('s-coord')).toBe(false);
+      expect(map.get('s-stu')).toBe(false);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('enforces append-only audit_log and (lower(course name), stream) uniqueness on active departments', async () => {

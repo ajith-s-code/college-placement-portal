@@ -21,6 +21,8 @@ import { CoordinatorDriveDetailPage } from './pages/CoordinatorDriveDetailPage';
 import { CoordinatorStudentsPage } from './pages/CoordinatorStudentsPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
+import { MfaSetupPage } from './pages/MfaSetupPage';
+import { MfaVerifyPage } from './pages/MfaVerifyPage';
 import { OfficerCompaniesPage } from './pages/OfficerCompaniesPage';
 import { OfficerDriveDetailPage } from './pages/OfficerDriveDetailPage';
 import { OfficerDrivesPage } from './pages/OfficerDrivesPage';
@@ -37,13 +39,15 @@ import { StudentProfilePage } from './pages/StudentProfilePage';
 function ProtectedRoute({
   allowedRoles,
   allowPasswordChangePending = false,
+  allowMfaPending = false,
   children,
 }: {
   allowedRoles?: UserRole[];
   allowPasswordChangePending?: boolean;
+  allowMfaPending?: boolean;
   children: ReactNode;
 }) {
-  const { user, loading } = useAuth();
+  const { user, loading, mfaRequired, mfaEnrolled } = useAuth();
 
   if (loading) {
     return (
@@ -55,6 +59,9 @@ function ProtectedRoute({
   if (!user) {
     return <Navigate to="/login" replace />;
   }
+  if (mfaRequired && !allowMfaPending) {
+    return <Navigate to={mfaEnrolled ? '/mfa-verify' : '/mfa-setup'} replace />;
+  }
   if (user.mustChangePassword && !allowPasswordChangePending) {
     return <Navigate to="/change-password" replace />;
   }
@@ -65,7 +72,7 @@ function ProtectedRoute({
 }
 
 function AppRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, mfaRequired, mfaEnrolled } = useAuth();
 
   return (
     <Routes>
@@ -74,12 +81,36 @@ function AppRoutes() {
         element={
           !loading && user ? (
             <Navigate
-              to={user.mustChangePassword ? '/change-password' : getHomePathForRole(user.role)}
+              to={
+                mfaRequired
+                  ? mfaEnrolled
+                    ? '/mfa-verify'
+                    : '/mfa-setup'
+                  : user.mustChangePassword
+                    ? '/change-password'
+                    : getHomePathForRole(user.role)
+              }
               replace
             />
           ) : (
             <LoginPage />
           )
+        }
+      />
+      <Route
+        path="/mfa-setup"
+        element={
+          <ProtectedRoute allowMfaPending allowPasswordChangePending>
+            <MfaSetupPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/mfa-verify"
+        element={
+          <ProtectedRoute allowMfaPending allowPasswordChangePending>
+            <MfaVerifyPage />
+          </ProtectedRoute>
         }
       />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />

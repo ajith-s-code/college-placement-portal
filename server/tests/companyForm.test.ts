@@ -10,6 +10,7 @@ import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
 import { LocalDiskStorage } from '../src/storage/index.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const FAKE_PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -55,6 +56,7 @@ async function setupCompanyFormWorld() {
     MAX_PREP_FILE_BYTES: 1024 * 1024,
     MAX_CSV_BYTES: 1024 * 1024,
     MAX_CSV_ROWS: 100,
+    MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
   };
 
   const app = createApp({
@@ -119,7 +121,8 @@ async function setupCompanyFormWorld() {
     const agent = request.agent(app);
     const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
     expect(res.status, `login ${email}`).toBe(200);
-    return { agent, csrf: res.body.csrfToken as string };
+    const mfa = await completeMfaIfRequired(agent, res.body);
+    return { agent, csrf: mfa.csrfToken };
   };
 
   return { db, app, login, cseId, itId, s1Id, s2Id, s3Id, s4Id, s5Id };

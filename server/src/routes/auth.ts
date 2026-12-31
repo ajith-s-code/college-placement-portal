@@ -3,6 +3,20 @@ import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
 import { hashPassword, sha256Hex, verifyDummyPassword, verifyPassword } from '../auth/crypto.js';
 import {
+  MFA_PENDING_MINUTES,
+  buildTotpInstance,
+  decryptMfaSecret,
+  encryptMfaSecret,
+  generateRecoveryCodes,
+  generateTotpSecretBase32,
+  hashRecoveryCode,
+  isMfaRequiredForUser,
+  parseMfaEncryptionKey,
+  renderQrDataUrl,
+  timingSafeHexEquals,
+  verifyTotpCode,
+} from '../auth/mfa.js';
+import {
   buildCsrfCookieOptions,
   buildSessionCookieOptions,
   createSession,
@@ -72,6 +86,23 @@ const changePasswordSchema = z
   })
   .strict();
 
+const mfaConfirmSchema = z
+  .object({
+    code: z.string().trim().min(6).max(12),
+  })
+  .strict();
+
+const mfaVerifySchema = z
+  .object({
+    code: z.string().trim().min(6).max(12).optional(),
+    recoveryCode: z.string().trim().min(6).max(32).optional(),
+  })
+  .strict()
+  .refine(
+    (v) => Boolean(v.code) !== Boolean(v.recoveryCode),
+    'Provide either a 6-digit authenticator code or a recovery code.',
+  );
+
 export interface AuthRouterDeps {
   db: DbPool;
   cookieConfig: SessionCookieConfig;
@@ -81,11 +112,28 @@ export interface AuthRouterDeps {
   passwordResetExpiryMinutes: number;
   verifyTurnstile: TurnstileVerifier;
   rateLimiters: RateLimiters;
+  mfaEncryptionKey?: string;
+  demoMode?: boolean;
+  demoOfficerEmail?: string;
 }
 
 export function createAuthRouter(deps: AuthRouterDeps): Router {
   const router = Router();
   const cookieMaxAgeMs = deps.cookieConfig.ttlHours * 3600 * 1000;
+  const demoMode = deps.demoMode ?? false;
+  const demoOfficerEmail = deps.demoOfficerEmail ?? 'officer1@campus-fake.edu';
+
+  function getMfaKey(): Buffer {
+    try {
+      return parseMfaEncryptionKey(deps.mfaEncryptionKey);
+    } catch (err) {
+      throw new AppError(
+        503,
+        err instanceof Error ? err.message : 'Two-step login encryption key is not configured.',
+        { code: 'mfa_not_configured' },
+      );
+    }
+  }
 
   router.post('/login', deps.rateLimiters.login, async (req, res) => {
     const input = loginSchema.parse(req.body);
@@ -110,6 +158,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       is_locked: boolean;
       is_active: boolean;
       activated_at: string | null;
+      mfa_enabled: boolean;
     }>(
       `SELECT
          id::text AS id,
@@ -122,7 +171,8 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
          failed_logins,
          (locked_until IS NOT NULL AND locked_until > now()) AS is_locked,
          is_active,
-         activated_at::text AS activated_at
+         activated_at::text AS activated_at,
+         mfa_enabled
        FROM users
        WHERE lower(email) = $1 AND deleted_at IS NULL`,
       [normalizedEmail],
@@ -173,6 +223,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       throw new AppError(401, GENERIC_LOGIN_ERROR, { code: 'invalid_credentials' });
     }
 
+    const mfaRequired = isMfaRequiredForUser(
+      { role: user.role, email: user.email },
+      { demoMode, demoOfficerEmail },
+    );
+
     const session = await deps.db.withTransaction(async (client) => {
       await client.query(
         'UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = now() WHERE id = $1',
@@ -183,24 +238,30 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         ttlHours: deps.cookieConfig.ttlHours,
         userAgent: req.get('user-agent') ?? null,
         ipAddress: req.ip ?? null,
+        mfaVerified: !mfaRequired,
+        mfaPendingMinutes: MFA_PENDING_MINUTES,
       });
       await writeAuditLog(client, {
         actorId: user.id,
-        action: 'auth.login_succeeded',
-        details: { role: user.role },
+        action: mfaRequired ? 'auth.login_password_ok_mfa_pending' : 'auth.login_succeeded',
+        details: { role: user.role, mfaRequired },
       });
       return created;
     });
 
+    const activeCookieMaxAgeMs = mfaRequired
+      ? MFA_PENDING_MINUTES * 60 * 1000
+      : cookieMaxAgeMs;
+
     res.cookie(
       deps.cookieConfig.sessionCookieName,
       session.rawSessionToken,
-      buildSessionCookieOptions(deps.cookieConfig, cookieMaxAgeMs),
+      buildSessionCookieOptions(deps.cookieConfig, activeCookieMaxAgeMs),
     );
     res.cookie(
       deps.cookieConfig.csrfCookieName,
       session.csrfToken,
-      buildCsrfCookieOptions(deps.cookieConfig, cookieMaxAgeMs),
+      buildCsrfCookieOptions(deps.cookieConfig, activeCookieMaxAgeMs),
     );
 
     res.status(200).json({
@@ -211,23 +272,504 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         role: user.role,
         departmentId: user.department_id,
         mustChangePassword: user.must_change_password,
+        mfaEnabled: user.mfa_enabled,
       },
       csrfToken: session.csrfToken,
+      mfaRequired,
+      mfaEnrolled: user.mfa_enabled,
     });
   });
 
   router.get('/me', requireAuth, (req, res) => {
     const auth = req.auth!;
+    const activeMaxAge = auth.mfaVerified ? cookieMaxAgeMs : MFA_PENDING_MINUTES * 60 * 1000;
+    res.cookie(
+      deps.cookieConfig.csrfCookieName,
+      auth.csrfToken,
+      buildCsrfCookieOptions(deps.cookieConfig, activeMaxAge),
+    );
+    res.status(200).json({
+      user: auth.user,
+      csrfToken: auth.csrfToken,
+      mfaRequired: !auth.mfaVerified,
+      mfaEnrolled: Boolean(auth.user.mfaEnabled),
+    });
+  });
+
+  // --- Two-step login (TOTP) endpoints ---
+  router.get('/mfa/status', requireAuth, async (req, res) => {
+    const auth = req.auth!;
+    const required = isMfaRequiredForUser(auth.user, { demoMode, demoOfficerEmail });
+    const countRes = await deps.db.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL',
+      [auth.user.id],
+    );
+    res.status(200).json({
+      required,
+      enrolled: Boolean(auth.user.mfaEnabled),
+      verified: auth.mfaVerified,
+      remainingRecoveryCodes: Number(countRes.rows[0]!.count),
+    });
+  });
+
+  router.post('/mfa/setup/start', requireAuth, async (req, res) => {
+    const auth = req.auth!;
+    if (auth.user.role !== 'admin' && auth.user.role !== 'super_admin') {
+      throw new AppError(403, 'Two-step login is only used for Placement Officers and Super Admins.');
+    }
+    if (auth.user.mfaEnabled) {
+      throw new AppError(409, 'Two-step login is already set up on this account.');
+    }
+
+    const mfaKey = getMfaKey();
+    const secretBase32 = generateTotpSecretBase32();
+    const encrypted = encryptMfaSecret(secretBase32, mfaKey);
+    const totp = buildTotpInstance({ email: auth.user.email, secretBase32 });
+    const otpauthUri = totp.toString();
+    const qrDataUrl = await renderQrDataUrl(otpauthUri);
+
+    await deps.db.query(
+      'UPDATE users SET mfa_pending_secret_encrypted = $2 WHERE id = $1 AND mfa_enabled = FALSE',
+      [auth.user.id, encrypted],
+    );
+
+    res.status(200).json({
+      otpauthUri,
+      manualKey: secretBase32,
+      qrDataUrl,
+    });
+  });
+
+  router.post('/mfa/setup/confirm', requireAuth, deps.rateLimiters.tokenConsume, async (req, res) => {
+    const auth = req.auth!;
+    if (auth.user.role !== 'admin' && auth.user.role !== 'super_admin') {
+      throw new AppError(403, 'Two-step login is only used for Placement Officers and Super Admins.');
+    }
+    const input = mfaConfirmSchema.parse(req.body);
+    const mfaKey = getMfaKey();
+
+    const outcome = await deps.db.withTransaction(async (client) => {
+      const userRes = await client.query<{
+        email: string;
+        mfa_enabled: boolean;
+        mfa_pending_secret_encrypted: string | null;
+        mfa_failed_attempts: number;
+        is_locked: boolean;
+      }>(
+        `SELECT
+           email,
+           mfa_enabled,
+           mfa_pending_secret_encrypted,
+           mfa_failed_attempts,
+           (mfa_locked_until IS NOT NULL AND mfa_locked_until > now()) AS is_locked
+         FROM users
+         WHERE id = $1
+         FOR UPDATE`,
+        [auth.user.id],
+      );
+      const user = userRes.rows[0];
+      if (!user) {
+        return { ok: false as const, status: 404, code: 'not_found', message: 'Account not found.' };
+      }
+      if (user.mfa_enabled) {
+        return {
+          ok: false as const,
+          status: 409,
+          code: 'mfa_already_enabled',
+          message: 'Two-step login is already set up on this account.',
+        };
+      }
+      if (user.is_locked) {
+        return {
+          ok: false as const,
+          status: 423,
+          code: 'mfa_locked',
+          message: 'Too many wrong verification codes. Please wait before trying again.',
+        };
+      }
+      if (!user.mfa_pending_secret_encrypted) {
+        return {
+          ok: false as const,
+          status: 400,
+          code: 'mfa_setup_not_started',
+          message: 'Start two-step login setup first to get a QR code.',
+        };
+      }
+
+      const secretBase32 = decryptMfaSecret(user.mfa_pending_secret_encrypted, mfaKey);
+      const check = verifyTotpCode({ email: user.email, secretBase32, code: input.code });
+      if (!check.valid) {
+        const failRes = await client.query<{ mfa_failed_attempts: number; locked: boolean }>(
+          `UPDATE users
+           SET
+             mfa_failed_attempts = mfa_failed_attempts + 1,
+             mfa_locked_until = CASE
+               WHEN mfa_failed_attempts + 1 >= $2
+               THEN now() + make_interval(mins => $3::int)
+               ELSE mfa_locked_until
+             END
+           WHERE id = $1
+           RETURNING
+             mfa_failed_attempts,
+             (mfa_locked_until IS NOT NULL AND mfa_locked_until > now()) AS locked`,
+          [auth.user.id, deps.maxFailedLogins, deps.lockoutMinutes],
+        );
+        await writeAuditLog(client, {
+          actorId: auth.user.id,
+          action: failRes.rows[0]?.locked ? 'auth.mfa_locked' : 'auth.mfa_setup_failed',
+          details: { attempts: failRes.rows[0]?.mfa_failed_attempts ?? 0 },
+        });
+        return {
+          ok: false as const,
+          status: failRes.rows[0]?.locked ? 423 : 401,
+          code: failRes.rows[0]?.locked ? 'mfa_locked' : 'invalid_mfa_code',
+          message: failRes.rows[0]?.locked
+            ? 'Too many wrong verification codes. Please wait before trying again.'
+            : 'Invalid 6-digit code. Check the time on your phone and try again.',
+        };
+      }
+
+      const recoveryCodes = generateRecoveryCodes();
+      await client.query(
+        `UPDATE users
+         SET mfa_enabled = TRUE,
+             mfa_secret_encrypted = $2,
+             mfa_pending_secret_encrypted = NULL,
+             mfa_enrolled_at = now(),
+             mfa_last_used_step = $3,
+             mfa_failed_attempts = 0,
+             mfa_locked_until = NULL
+         WHERE id = $1`,
+        [auth.user.id, user.mfa_pending_secret_encrypted, check.step],
+      );
+      await client.query('DELETE FROM mfa_recovery_codes WHERE user_id = $1', [auth.user.id]);
+      for (const rawCode of recoveryCodes) {
+        await client.query(
+          'INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2)',
+          [auth.user.id, hashRecoveryCode(auth.user.id, rawCode, mfaKey)],
+        );
+      }
+
+      const fullExpiresAt = new Date(Date.now() + cookieMaxAgeMs).toISOString();
+      await client.query(
+        `UPDATE sessions
+         SET mfa_verified = TRUE, mfa_pending_expires_at = NULL, expires_at = $2
+         WHERE id = $1`,
+        [auth.sessionIdHash, fullExpiresAt],
+      );
+
+      await writeAuditLog(client, {
+        actorId: auth.user.id,
+        action: 'auth.mfa_enrolled',
+        details: { recoveryCodeCount: recoveryCodes.length },
+      });
+
+      return { ok: true as const, recoveryCodes };
+    });
+
+    if (!outcome.ok) {
+      throw new AppError(outcome.status, outcome.message, { code: outcome.code });
+    }
+
     res.cookie(
       deps.cookieConfig.csrfCookieName,
       auth.csrfToken,
       buildCsrfCookieOptions(deps.cookieConfig, cookieMaxAgeMs),
     );
     res.status(200).json({
-      user: auth.user,
+      user: { ...auth.user, mfaEnabled: true },
       csrfToken: auth.csrfToken,
+      mfaRequired: false,
+      mfaEnrolled: true,
+      recoveryCodes: outcome.recoveryCodes,
     });
   });
+
+  router.post('/mfa/verify', requireAuth, deps.rateLimiters.tokenConsume, async (req, res) => {
+    const auth = req.auth!;
+    const input = mfaVerifySchema.parse(req.body);
+    const mfaKey = getMfaKey();
+
+    const outcome = await deps.db.withTransaction(async (client) => {
+      const userRes = await client.query<{
+        email: string;
+        mfa_enabled: boolean;
+        mfa_secret_encrypted: string | null;
+        mfa_last_used_step: string | null;
+        mfa_failed_attempts: number;
+        is_locked: boolean;
+      }>(
+        `SELECT
+           email,
+           mfa_enabled,
+           mfa_secret_encrypted,
+           mfa_last_used_step::text AS mfa_last_used_step,
+           mfa_failed_attempts,
+           (mfa_locked_until IS NOT NULL AND mfa_locked_until > now()) AS is_locked
+         FROM users
+         WHERE id = $1
+         FOR UPDATE`,
+        [auth.user.id],
+      );
+      const user = userRes.rows[0];
+      if (!user) {
+        return { ok: false as const, status: 404, code: 'not_found', message: 'Account not found.' };
+      }
+      if (!user.mfa_enabled || !user.mfa_secret_encrypted) {
+        return {
+          ok: false as const,
+          status: 400,
+          code: 'mfa_not_enrolled',
+          message: 'Set up your authenticator app first.',
+        };
+      }
+      if (user.is_locked) {
+        return {
+          ok: false as const,
+          status: 423,
+          code: 'mfa_locked',
+          message: 'Too many wrong verification codes. Please wait before trying again.',
+        };
+      }
+
+      const recordFailure = async (action: string, message: string, code: string) => {
+        const failRes = await client.query<{ mfa_failed_attempts: number; locked: boolean }>(
+          `UPDATE users
+           SET
+             mfa_failed_attempts = mfa_failed_attempts + 1,
+             mfa_locked_until = CASE
+               WHEN mfa_failed_attempts + 1 >= $2
+               THEN now() + make_interval(mins => $3::int)
+               ELSE mfa_locked_until
+             END
+           WHERE id = $1
+           RETURNING
+             mfa_failed_attempts,
+             (mfa_locked_until IS NOT NULL AND mfa_locked_until > now()) AS locked`,
+          [auth.user.id, deps.maxFailedLogins, deps.lockoutMinutes],
+        );
+        const locked = Boolean(failRes.rows[0]?.locked);
+        await writeAuditLog(client, {
+          actorId: auth.user.id,
+          action: locked ? 'auth.mfa_locked' : action,
+          details: { attempts: failRes.rows[0]?.mfa_failed_attempts ?? 0 },
+        });
+        return {
+          ok: false as const,
+          status: locked ? 423 : 401,
+          code: locked ? 'mfa_locked' : code,
+          message: locked
+            ? 'Too many wrong verification codes. Please wait before trying again.'
+            : message,
+        };
+      };
+
+      let usedRecoveryCode = false;
+      let remainingRecoveryCodes: number | undefined;
+
+      if (input.code) {
+        const secretBase32 = decryptMfaSecret(user.mfa_secret_encrypted, mfaKey);
+        const check = verifyTotpCode({ email: user.email, secretBase32, code: input.code });
+        if (!check.valid) {
+          return recordFailure(
+            'auth.mfa_failed',
+            'Invalid verification code.',
+            'invalid_mfa_code',
+          );
+        }
+        const lastStep = user.mfa_last_used_step !== null ? Number(user.mfa_last_used_step) : null;
+        if (lastStep !== null && check.step <= lastStep) {
+          return recordFailure(
+            'auth.mfa_replay_rejected',
+            'This code has already been used. Wait for the next code and try again.',
+            'mfa_code_replayed',
+          );
+        }
+        await client.query(
+          `UPDATE users
+           SET mfa_last_used_step = $2, mfa_failed_attempts = 0, mfa_locked_until = NULL
+           WHERE id = $1`,
+          [auth.user.id, check.step],
+        );
+      } else if (input.recoveryCode) {
+        const expectedHash = hashRecoveryCode(auth.user.id, input.recoveryCode, mfaKey);
+        const unusedRows = await client.query<{ id: string; code_hash: string }>(
+          'SELECT id::text AS id, code_hash FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL',
+          [auth.user.id],
+        );
+        const matched = unusedRows.rows.find((row) =>
+          timingSafeHexEquals(row.code_hash, expectedHash),
+        );
+        if (!matched) {
+          return recordFailure(
+            'auth.mfa_recovery_failed',
+            'Invalid or already used recovery code.',
+            'invalid_recovery_code',
+          );
+        }
+        const consumed = await client.query(
+          'UPDATE mfa_recovery_codes SET used_at = now() WHERE id = $1 AND user_id = $2 AND used_at IS NULL RETURNING id',
+          [matched.id, auth.user.id],
+        );
+        if (!consumed.rows[0]) {
+          return recordFailure(
+            'auth.mfa_recovery_failed',
+            'Invalid or already used recovery code.',
+            'invalid_recovery_code',
+          );
+        }
+        usedRecoveryCode = true;
+        await client.query(
+          'UPDATE users SET mfa_failed_attempts = 0, mfa_locked_until = NULL WHERE id = $1',
+          [auth.user.id],
+        );
+        const remRes = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL',
+          [auth.user.id],
+        );
+        remainingRecoveryCodes = Number(remRes.rows[0]!.count);
+      }
+
+      const fullExpiresAt = new Date(Date.now() + cookieMaxAgeMs).toISOString();
+      await client.query(
+        `UPDATE sessions
+         SET mfa_verified = TRUE, mfa_pending_expires_at = NULL, expires_at = $2
+         WHERE id = $1`,
+        [auth.sessionIdHash, fullExpiresAt],
+      );
+      await writeAuditLog(client, {
+        actorId: auth.user.id,
+        action: usedRecoveryCode ? 'auth.mfa_recovery_code_used' : 'auth.mfa_verified',
+        details: usedRecoveryCode ? { remainingRecoveryCodes } : undefined,
+      });
+
+      return { ok: true as const, usedRecoveryCode, remainingRecoveryCodes };
+    });
+
+    if (!outcome.ok) {
+      throw new AppError(outcome.status, outcome.message, { code: outcome.code });
+    }
+
+    res.cookie(
+      deps.cookieConfig.csrfCookieName,
+      auth.csrfToken,
+      buildCsrfCookieOptions(deps.cookieConfig, cookieMaxAgeMs),
+    );
+    res.status(200).json({
+      user: { ...auth.user, mfaEnabled: true },
+      csrfToken: auth.csrfToken,
+      mfaRequired: false,
+      mfaEnrolled: true,
+      usedRecoveryCode: outcome.usedRecoveryCode,
+      ...(outcome.remainingRecoveryCodes !== undefined
+        ? { remainingRecoveryCodes: outcome.remainingRecoveryCodes }
+        : {}),
+    });
+  });
+
+  router.post(
+    '/mfa/recovery-codes/regenerate',
+    requireAuth,
+    deps.rateLimiters.tokenConsume,
+    async (req, res) => {
+      const auth = req.auth!;
+      if (!auth.mfaVerified) {
+        throw new AppError(403, 'Complete two-step verification before continuing.', {
+          code: 'mfa_required',
+        });
+      }
+      const input = mfaConfirmSchema.parse(req.body);
+      const mfaKey = getMfaKey();
+
+      const outcome = await deps.db.withTransaction(async (client) => {
+        const userRes = await client.query<{
+          email: string;
+          mfa_enabled: boolean;
+          mfa_secret_encrypted: string | null;
+          mfa_last_used_step: string | null;
+          is_locked: boolean;
+        }>(
+          `SELECT
+             email,
+             mfa_enabled,
+             mfa_secret_encrypted,
+             mfa_last_used_step::text AS mfa_last_used_step,
+             (mfa_locked_until IS NOT NULL AND mfa_locked_until > now()) AS is_locked
+           FROM users
+           WHERE id = $1
+           FOR UPDATE`,
+          [auth.user.id],
+        );
+        const user = userRes.rows[0];
+        if (!user || !user.mfa_enabled || !user.mfa_secret_encrypted) {
+          return {
+            ok: false as const,
+            status: 400,
+            code: 'mfa_not_enrolled',
+            message: 'Two-step login is not set up on this account.',
+          };
+        }
+        if (user.is_locked) {
+          return {
+            ok: false as const,
+            status: 423,
+            code: 'mfa_locked',
+            message: 'Too many wrong verification codes. Please wait before trying again.',
+          };
+        }
+
+        const secretBase32 = decryptMfaSecret(user.mfa_secret_encrypted, mfaKey);
+        const check = verifyTotpCode({ email: user.email, secretBase32, code: input.code });
+        const lastStep = user.mfa_last_used_step !== null ? Number(user.mfa_last_used_step) : null;
+        if (!check.valid || (lastStep !== null && check.step <= lastStep)) {
+          await client.query(
+            `UPDATE users
+             SET
+               mfa_failed_attempts = mfa_failed_attempts + 1,
+               mfa_locked_until = CASE
+                 WHEN mfa_failed_attempts + 1 >= $2
+                 THEN now() + make_interval(mins => $3::int)
+                 ELSE mfa_locked_until
+               END
+             WHERE id = $1`,
+            [auth.user.id, deps.maxFailedLogins, deps.lockoutMinutes],
+          );
+          return {
+            ok: false as const,
+            status: 401,
+            code: 'invalid_mfa_code',
+            message: !check.valid
+              ? 'Invalid verification code.'
+              : 'This code has already been used. Wait for the next code and try again.',
+          };
+        }
+
+        const recoveryCodes = generateRecoveryCodes();
+        await client.query(
+          'UPDATE users SET mfa_last_used_step = $2, mfa_failed_attempts = 0, mfa_locked_until = NULL WHERE id = $1',
+          [auth.user.id, check.step],
+        );
+        await client.query('DELETE FROM mfa_recovery_codes WHERE user_id = $1', [auth.user.id]);
+        for (const rawCode of recoveryCodes) {
+          await client.query(
+            'INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2)',
+            [auth.user.id, hashRecoveryCode(auth.user.id, rawCode, mfaKey)],
+          );
+        }
+        await writeAuditLog(client, {
+          actorId: auth.user.id,
+          action: 'auth.mfa_recovery_codes_regenerated',
+          details: { recoveryCodeCount: recoveryCodes.length },
+        });
+        return { ok: true as const, recoveryCodes };
+      });
+
+      if (!outcome.ok) {
+        throw new AppError(outcome.status, outcome.message, { code: outcome.code });
+      }
+      res.status(200).json({ recoveryCodes: outcome.recoveryCodes });
+    },
+  );
 
   router.post('/logout', requireAuth, async (req, res) => {
     const auth = req.auth!;
@@ -252,6 +794,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
 
   router.post('/change-password', requireAuth, async (req, res) => {
     const auth = req.auth!;
+    if (!auth.mfaVerified) {
+      throw new AppError(403, 'Complete two-step verification before continuing.', {
+        code: 'mfa_required',
+      });
+    }
     const input = changePasswordSchema.parse(req.body);
 
     const userRes = await deps.db.query<{ password_hash: string }>(

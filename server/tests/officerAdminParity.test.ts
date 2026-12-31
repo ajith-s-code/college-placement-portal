@@ -5,6 +5,7 @@ import { hashPassword } from '../src/auth/crypto.js';
 import type { DbPool } from '../src/db/types.js';
 import { createMailer } from '../src/mail/mailer.js';
 import { createMigratedTestDb } from './helpers/testDb.js';
+import { TEST_MFA_KEY, completeMfaIfRequired } from './helpers/mfa.js';
 
 const openDbs: DbPool[] = [];
 
@@ -39,6 +40,7 @@ async function setupWorld() {
     MAX_CSV_BYTES: 1024 * 1024,
     MAX_CSV_ROWS: 100,
     UPLOADS_ENABLED: false,
+    MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
   };
 
   const app = createApp({
@@ -87,7 +89,8 @@ async function setupWorld() {
     const agent = request.agent(app);
     const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
     expect(res.status).toBe(200);
-    return { agent, csrf: res.body.csrfToken as string };
+    const mfa = await completeMfaIfRequired(agent, res.body);
+    return { agent, csrf: mfa.csrfToken };
   };
 
   return { db, csId, saId, officerId, studentId, login };
@@ -292,6 +295,7 @@ describe('Placement Officer and Super Admin parity with safeguards', () => {
       MAX_CSV_ROWS: 100,
       DEMO_MODE: false,
       UPLOADS_ENABLED: false,
+      MFA_ENCRYPTION_KEY: TEST_MFA_KEY,
     };
     const app = createApp({
       db,
@@ -326,11 +330,19 @@ describe('Placement Officer and Super Admin parity with safeguards', () => {
       [stuId],
     );
 
+    const mfaSecrets = new Map<string, string>();
+    const mfaStep = new Map<string, number>();
     const loginOn = async (targetApp: typeof app, email: string) => {
       const agent = request.agent(targetApp);
       const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
       expect(res.status).toBe(200);
-      return { agent, csrf: res.body.csrfToken as string };
+      const offset = mfaStep.get(email) ?? 0;
+      const mfa = await completeMfaIfRequired(agent, res.body, mfaSecrets.get(email), offset);
+      if (mfa.secretBase32) {
+        mfaSecrets.set(email, mfa.secretBase32);
+        mfaStep.set(email, offset + 1);
+      }
+      return { agent, csrf: mfa.csrfToken };
     };
 
     const sa = await loginOn(app, 'sa.csv@fake.edu');
