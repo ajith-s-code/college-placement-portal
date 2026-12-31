@@ -21,7 +21,14 @@ import { createOfficerRouter } from './routes/officer.js';
 import { createPrepRouter } from './routes/prep.js';
 import { createStudentRouter } from './routes/student.js';
 import { createSuperAdminRouter } from './routes/superAdmin.js';
-import { DisabledStorage, LocalDiskStorage, type FileStorage } from './storage/index.js';
+import {
+  DisabledStorage,
+  LocalDiskStorage,
+  createClamAvScanner,
+  createNoopVirusScanner,
+  type FileStorage,
+  type VirusScanner,
+} from './storage/index.js';
 
 export interface CreateAppOptions {
   db: DbPool;
@@ -61,12 +68,17 @@ export interface CreateAppOptions {
         | 'DEMO_OFFICER_EMAIL'
         | 'MFA_ENCRYPTION_KEY'
         | 'UPLOADS_ENABLED'
+        | 'CLAMAV_ENABLED'
+        | 'CLAMAV_HOST'
+        | 'CLAMAV_PORT'
+        | 'CLAMAV_TIMEOUT_MS'
         | 'CRON_SECRET'
         | 'MAX_DRIVE_IMAGE_BYTES'
       >
     >;
   mailer?: Mailer;
   storage?: FileStorage;
+  virusScanner?: VirusScanner;
   verifyTurnstile?: TurnstileVerifier;
   rateLimits?: RateLimitConfig;
 }
@@ -113,6 +125,15 @@ export function createApp(options: CreateAppOptions): Express {
   const storage =
     options.storage ??
     (uploadsEnabled ? new LocalDiskStorage(env.UPLOAD_DIR) : new DisabledStorage());
+  const virusScanner =
+    options.virusScanner ??
+    (env.CLAMAV_ENABLED
+      ? createClamAvScanner({
+          host: env.CLAMAV_HOST ?? '127.0.0.1',
+          port: env.CLAMAV_PORT ?? 3310,
+          timeoutMs: env.CLAMAV_TIMEOUT_MS ?? 10_000,
+        })
+      : createNoopVirusScanner());
   const verifyTurnstile =
     options.verifyTurnstile ??
     createTurnstileVerifier({
@@ -200,6 +221,7 @@ export function createApp(options: CreateAppOptions): Express {
     createOfficerRouter({
       db,
       storage,
+      virusScanner,
       mailer,
       appBaseUrl: env.APP_BASE_URL,
       authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
@@ -215,6 +237,7 @@ export function createApp(options: CreateAppOptions): Express {
     createStudentRouter({
       db,
       storage,
+      virusScanner,
       maxResumeBytes: env.MAX_RESUME_BYTES,
       maxFormProofBytes: env.MAX_FORM_PROOF_BYTES,
       appBaseUrl: env.APP_BASE_URL,
@@ -227,6 +250,7 @@ export function createApp(options: CreateAppOptions): Express {
     createPrepRouter({
       db,
       storage,
+      virusScanner,
       maxPrepFileBytes: env.MAX_PREP_FILE_BYTES,
     }),
   );

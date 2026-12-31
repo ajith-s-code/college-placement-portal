@@ -7,12 +7,18 @@ import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import type { FileStorage } from '../storage/types.js';
 import { validateUploadedFile } from '../storage/validate.js';
+import {
+  assertFileIsClean,
+  createNoopVirusScanner,
+  type VirusScanner,
+} from '../storage/virusScan.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
 export interface PrepRouterDeps {
   db: DbPool;
   storage: FileStorage;
+  virusScanner?: VirusScanner;
   maxPrepFileBytes: number;
 }
 
@@ -423,6 +429,13 @@ export function createPrepRouter(deps: PrepRouterDeps): Router {
         allowedTypes: ['pdf', 'png', 'jpeg', 'docx', 'xlsx'],
         maxBytes: deps.maxPrepFileBytes,
         label: 'preparation material',
+      });
+      await assertFileIsClean({
+        scanner: deps.virusScanner ?? createNoopVirusScanner(),
+        buffer: req.file!.buffer,
+        label: 'preparation material',
+        db: deps.db,
+        actorId: req.auth!.user.id,
       });
 
       await deps.storage.put(validated.storageKey, req.file!.buffer);

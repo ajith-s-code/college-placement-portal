@@ -14,12 +14,18 @@ import { AppError } from '../middleware/errorHandler.js';
 import { enqueueOutboxEmail } from '../notifications/outbox.js';
 import type { FileStorage } from '../storage/types.js';
 import { validateUploadedFile } from '../storage/validate.js';
+import {
+  assertFileIsClean,
+  createNoopVirusScanner,
+  type VirusScanner,
+} from '../storage/virusScan.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { getPgErrorCode, parseBigIntIdString } from '../utils/validation.js';
 
 export interface StudentRouterDeps {
   db: DbPool;
   storage: FileStorage;
+  virusScanner?: VirusScanner;
   maxResumeBytes: number;
   maxFormProofBytes: number;
   appBaseUrl: string;
@@ -490,6 +496,13 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       allowedTypes: ['pdf'],
       maxBytes: deps.maxResumeBytes,
       label: 'resume',
+    });
+    await assertFileIsClean({
+      scanner: deps.virusScanner ?? createNoopVirusScanner(),
+      buffer: req.file!.buffer,
+      label: 'resume',
+      db: deps.db,
+      actorId: userId,
     });
 
     await deps.storage.put(validated.storageKey, req.file!.buffer);
@@ -1138,6 +1151,13 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         allowedTypes: ['png', 'jpeg', 'pdf'],
         maxBytes: deps.maxFormProofBytes,
         label: 'proof screenshot',
+      });
+      await assertFileIsClean({
+        scanner: deps.virusScanner ?? createNoopVirusScanner(),
+        buffer: req.file!.buffer,
+        label: 'proof screenshot',
+        db: deps.db,
+        actorId: userId,
       });
 
       await deps.storage.put(validated.storageKey, req.file!.buffer);

@@ -35,6 +35,11 @@ import {
 import { previewResultsCsv, recalculateApplicationsForDrive } from '../results/engine.js';
 import type { FileStorage } from '../storage/types.js';
 import { sanitizeOriginalFilename, validateCsvFile, validateUploadedFile } from '../storage/validate.js';
+import {
+  assertFileIsClean,
+  createNoopVirusScanner,
+  type VirusScanner,
+} from '../storage/virusScan.js';
 import { buildCsv } from '../utils/csv.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import {
@@ -47,6 +52,7 @@ import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../util
 export interface OfficerRouterDeps {
   db: DbPool;
   storage: FileStorage;
+  virusScanner?: VirusScanner;
   mailer: Mailer;
   appBaseUrl: string;
   authTokenExpiryHours: number;
@@ -326,6 +332,7 @@ function validateRoundList(rounds: Array<{ roundNo: number; name: string; isFina
 
 export function createOfficerRouter(deps: OfficerRouterDeps): Router {
   const router = Router();
+  const scanner = deps.virusScanner ?? createNoopVirusScanner();
   router.use(requirePasswordChanged, requireRole('admin', 'super_admin'));
 
   const attachmentUpload = multer({
@@ -1374,6 +1381,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         maxBytes: deps.maxAttachmentBytes,
         label: 'attachment',
       });
+      await assertFileIsClean({
+        scanner,
+        buffer: req.file!.buffer,
+        label: 'attachment',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       await deps.storage.put(validated.storageKey, req.file!.buffer);
 
@@ -1499,6 +1513,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         allowedTypes: ['png', 'jpeg', 'webp'],
         maxBytes: deps.maxDriveImageBytes,
         label: 'drive image',
+      });
+      await assertFileIsClean({
+        scanner,
+        buffer: req.file!.buffer,
+        label: 'drive image',
+        db: deps.db,
+        actorId: req.auth!.user.id,
       });
 
       await deps.storage.put(validated.storageKey, req.file!.buffer);
@@ -1709,6 +1730,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         maxBytes: deps.maxDriveImageBytes,
         label: 'Next steps image',
       });
+      await assertFileIsClean({
+        scanner,
+        buffer: req.file!.buffer,
+        label: 'Next steps image',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       await deps.storage.put(validated.storageKey, req.file!.buffer);
       try {
@@ -1809,6 +1837,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
       const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
       const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'results CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       const preview = await previewResultsCsv(deps.db, {
         driveId,
@@ -1827,6 +1862,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
       const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
       const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'results CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       try {
         const outcomeSummary = await deps.db.withTransaction(async (client) => {
@@ -2375,6 +2417,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     async (req, res) => {
       const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
       const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'company applicant CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
       const preview = await deps.db.withTransaction((client) =>
         previewCompanyFormCsv(client, { driveId, csvBuffer, maxRows: deps.maxCsvRows }),
       );
@@ -2388,6 +2437,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     async (req, res) => {
       const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
       const csvBuffer = validateCsvFile({ file: req.file, maxBytes: deps.maxCsvBytes });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'company applicant CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       const summary = await deps.db.withTransaction(async (client) => {
         await client.query("SET LOCAL placement.staff_confirm = 'on'");
@@ -2925,6 +2981,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         file: req.file,
         maxBytes: deps.maxCsvBytes,
       });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'student CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
+      });
 
       const preview = await validateStudentCsv(deps.db, csvBuffer, deps.maxCsvRows);
       res.status(200).json({
@@ -2945,6 +3008,13 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       const csvBuffer = validateCsvFile({
         file: req.file,
         maxBytes: deps.maxCsvBytes,
+      });
+      await assertFileIsClean({
+        scanner,
+        buffer: csvBuffer,
+        label: 'student CSV',
+        db: deps.db,
+        actorId: req.auth!.user.id,
       });
 
       const emailsToSend: Array<{ email: string; name: string; rawToken: string }> = [];

@@ -9,3 +9,12 @@ export {
   type AllowedFileType,
   type ValidatedUpload,
 } from './validate.js';
+export {
+  VirusScannerUnavailableError,
+  assertFileIsClean,
+  createClamAvScanner,
+  createNoopVirusScanner,
+  type ClamAvScannerOptions,
+  type VirusScanResult,
+  type VirusScanner,
+} from './virusScan.js';

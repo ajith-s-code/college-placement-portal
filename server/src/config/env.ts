@@ -91,6 +91,10 @@ export const serverEnvSchema = z.object({
   DEMO_OFFICER_EMAIL: z.string().trim().email().default('officer1@campus-fake.edu'),
   MFA_ENCRYPTION_KEY: z.string().optional(),
   UPLOADS_ENABLED: booleanString.default(true),
+  CLAMAV_ENABLED: booleanString.default(false),
+  CLAMAV_HOST: z.string().trim().min(1).default('127.0.0.1'),
+  CLAMAV_PORT: z.coerce.number().int().positive().max(65535).default(3310),
+  CLAMAV_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(10_000),
   CRON_SECRET: z.string().optional(),
 
   PG_POOL_MAX: z.coerce.number().int().min(1).max(50).default(20),

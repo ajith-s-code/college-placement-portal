@@ -351,3 +351,54 @@ Record the date and result of each restore drill in your campus operations log.
 - [ ] Monitoring/uptime check configured against `https://placement.yourcollege.edu/api/health`.
 - [ ] Check server logs and `SELECT count(*) FROM notifications WHERE email_status = 'failed';` weekly.
 - [ ] Plan quarterly updates for OS, Node.js, PostgreSQL, and npm packages.
+
+---
+
+## 10. Optional: ClamAV upload scanning on Windows
+
+Upload virus scanning is **off by default** (`CLAMAV_ENABLED=false`). When turned on, **every** uploaded file (resumes, company-form proofs, drive attachments, drive images, Next steps images, preparation material files, and CSV uploads) is streamed to ClamAV (`clamd`) before being saved or parsed. If a file is infected (`400`) or if `clamd` is unavailable/times out (`503`), the upload is **rejected** and nothing is written to disk or the database.
+
+### Step 1: Install ClamAV
+1. Download the official Windows x64 installer (`.msi`) or portable zip from **https://www.clamav.net/downloads**.
+2. Install it to `C:\Program Files\ClamAV` (default path).
+
+### Step 2: Create configuration files
+1. Open `C:\Program Files\ClamAV\conf_examples\`.
+2. Copy `freshclam.conf.sample` to `C:\Program Files\ClamAV\freshclam.conf`.
+3. Copy `clamd.conf.sample` to `C:\Program Files\ClamAV\clamd.conf`.
+4. Open **both** files in a text editor and delete (or comment out with `#`) the line `Example`.
+5. In `C:\Program Files\ClamAV\clamd.conf`, enable local TCP listening on port `3310`:
+   ```ini
+   TCPSocket 3310
+   TCPAddr 127.0.0.1
+   LogFile C:\Program Files\ClamAV\clamd.log
+   DatabaseDirectory C:\Program Files\ClamAV\database
+   ```
+6. Make sure the `C:\Program Files\ClamAV\database` folder exists.
+
+### Step 3: Download virus definitions and start `clamd`
+Open PowerShell as Administrator:
+```powershell
+cd "C:\Program Files\ClamAV"
+.\freshclam.exe
+.\clamd.exe
+```
+Leave `clamd.exe` running (or install it as a Windows service using `.\clamd.exe --install` and `Start-Service clamd` for production). Schedule `freshclam.exe` daily via Windows Task Scheduler.
+
+### Step 4: Turn on scanning in `.env`
+Add or update these lines in `.env` (never expose port `3310` to the internet):
+```ini
+CLAMAV_ENABLED=true
+CLAMAV_HOST=127.0.0.1
+CLAMAV_PORT=3310
+CLAMAV_TIMEOUT_MS=10000
+```
+Restart the API server.
+
+### Step 5: Verify with the harmless EICAR test string
+Check that port `3310` is reachable:
+```powershell
+Test-NetConnection 127.0.0.1 -Port 3310
+```
+When `CLAMAV_ENABLED=true`, uploading a file containing the harmless EICAR test string (`X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`) must be rejected with HTTP `400`, and stopping `clamd` must cause uploads to fail closed with HTTP `503`.
+Note: do **not** enable `CLAMAV_ENABLED=true` on serverless demo hosting (such as Vercel) where no local `clamd` daemon is running.
