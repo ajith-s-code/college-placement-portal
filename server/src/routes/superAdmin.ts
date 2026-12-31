@@ -1626,7 +1626,7 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
           `NOT (COALESCE(a.details->>'staffId', '') = ANY($${idx}::text[]))`,
         );
         conditions.push(
-          `NOT (a.action IN ('staff.created', 'staff.updated', 'staff.deleted', 'staff.restored') AND COALESCE(a.details->>'role', '') = 'super_admin')`,
+          `NOT (a.action IN ('staff.created', 'staff.updated', 'staff.deleted', 'staff.restored', 'super_admin.email_changed_cli') AND COALESCE(a.details->>'role', '') = 'super_admin')`,
         );
       }
     }

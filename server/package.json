@@ -9,6 +9,7 @@
     "dev": "tsx watch src/index.ts",
     "db:migrate": "tsx src/scripts/migrate.ts",
     "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts",
+    "admin:change-email": "tsx src/scripts/change-admin-email.ts",
     "mfa:reset": "tsx src/scripts/reset-mfa.ts",
     "db:seed": "tsx src/scripts/seed.ts",
     "test": "vitest run"

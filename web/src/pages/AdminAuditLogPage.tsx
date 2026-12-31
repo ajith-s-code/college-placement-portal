@@ -28,6 +28,7 @@ const ACTION_LABELS: Record<string, string> = {
   'staff.updated': 'Staff account updated',
   'staff.deleted': 'Staff account deleted',
   'staff.restored': 'Staff account restored',
+  'super_admin.email_changed_cli': 'Super Admin email changed (local CLI)',
   'staff.activation_resent': 'Activation link resent',
   'student.created': 'Student added',
   'student.updated': 'Student updated',

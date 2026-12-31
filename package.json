@@ -10,6 +10,7 @@
   "scripts": {
     "db:migrate": "npm --workspace server run db:migrate",
     "bootstrap:admin": "npm --workspace server run bootstrap:admin",
+    "admin:change-email": "npm --workspace server run admin:change-email",
     "db:seed": "npm --workspace server run db:seed",
     "dev:server": "npm --workspace server run dev",
     "dev:web": "npm --workspace web run dev",
