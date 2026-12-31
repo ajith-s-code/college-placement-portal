@@ -1,5 +1,5 @@
 import { Plus, Search } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { AppShell } from '../components/AppShell';
 import {
   EmptyState,
@@ -21,7 +21,13 @@ interface PaginatedCompanies {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
-export function OfficerCompaniesPage() {
+export function OfficerCompaniesPage({
+  subNav,
+  heading = 'Companies',
+}: {
+  subNav?: ReactNode;
+  heading?: string;
+} = {}) {
   const [data, setData] = useState<PaginatedCompanies | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
@@ -37,6 +43,7 @@ export function OfficerCompaniesPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editWebsite, setEditWebsite] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const loadCompanies = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -103,6 +110,22 @@ export function OfficerCompaniesPage() {
     }
   };
 
+  const handleDelete = async (company: CompanyRow) => {
+    setError(null);
+    setSuccess(null);
+    setSaving(true);
+    try {
+      await apiRequest(`/api/officer/companies/${company.id}`, { method: 'DELETE' });
+      setConfirmDeleteId(null);
+      await loadCompanies(false);
+      setSuccess(`Company "${company.name}" deleted.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete company.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSearch = (event: FormEvent) => {
     event.preventDefault();
     setPage(1);
@@ -113,8 +136,10 @@ export function OfficerCompaniesPage() {
     <AppShell>
       <div className="space-y-6">
         <div className="border-b-2 border-ink pb-3">
-          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">Companies</h1>
+          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">{heading}</h1>
         </div>
+
+        {subNav}
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadCompanies(true)} />}
@@ -205,7 +230,7 @@ export function OfficerCompaniesPage() {
               <div className="border border-ink bg-paper">
                 <div
                   aria-hidden="true"
-                  className="font-board hidden grid-cols-[1fr_1fr_6rem_7rem] gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
+                  className="font-board hidden grid-cols-[1fr_1fr_6rem_10.5rem] gap-4 border-b border-ink bg-board px-4 py-2.5 text-base font-bold text-paper md:grid"
                 >
                   <span>Company</span>
                   <span>Website</span>
@@ -260,27 +285,69 @@ export function OfficerCompaniesPage() {
                           </div>
                         </div>
                       ) : (
-                        <div className="flex flex-col gap-2 md:grid md:grid-cols-[1fr_1fr_6rem_7rem] md:items-center md:gap-4">
-                          <span className="text-base font-bold text-ink">{company.name}</span>
-                          <span className="break-all text-sm text-slate-muted">
-                            {company.website || '—'}
-                          </span>
-                          <span className="text-sm font-semibold text-ink">
-                            {company.driveCount} {company.driveCount === 1 ? 'drive' : 'drives'}
-                          </span>
-                          <div className="md:flex md:justify-end">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingId(company.id);
-                                setEditName(company.name);
-                                setEditWebsite(company.website ?? '');
-                              }}
-                              className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
-                            >
-                              Edit
-                            </button>
+                        <div className="space-y-3">
+                          <div className="flex flex-col gap-2 md:grid md:grid-cols-[1fr_1fr_6rem_10.5rem] md:items-center md:gap-4">
+                            <span className="text-base font-bold text-ink">{company.name}</span>
+                            <span className="break-all text-sm text-slate-muted">
+                              {company.website || '—'}
+                            </span>
+                            <span className="text-sm font-semibold text-ink">
+                              {company.driveCount} {company.driveCount === 1 ? 'drive' : 'drives'}
+                            </span>
+                            <div className="flex flex-wrap gap-2 md:justify-end">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  setEditingId(company.id);
+                                  setEditName(company.name);
+                                  setEditWebsite(company.website ?? '');
+                                }}
+                                className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink hover:bg-surface-alt"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingId(null);
+                                  setConfirmDeleteId(company.id);
+                                }}
+                                className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 py-1 text-sm font-semibold text-red hover:bg-surface-alt"
+                              >
+                                Delete
+                              </button>
+                            </div>
                           </div>
+
+                          {confirmDeleteId === company.id && (
+                            <div
+                              role="alert"
+                              className="flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <p className="text-sm text-ink">
+                                Delete company <strong>{company.name}</strong>? Deletion is blocked
+                                if active drives still belong to it. Past history remains intact.
+                              </p>
+                              <div className="flex shrink-0 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => void handleDelete(company)}
+                                  className="min-h-[36px] rounded-[2px] bg-red px-3 py-1 text-xs font-semibold text-paper disabled:opacity-60"
+                                >
+                                  Confirm delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[36px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </li>

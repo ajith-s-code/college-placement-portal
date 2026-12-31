@@ -6,11 +6,10 @@ import { generateOpaqueToken, hashPassword } from '../auth/crypto.js';
 import { revokeAllUserSessions } from '../auth/sessions.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
+import { softDeleteCompany, softDeleteDrive, softDeleteRound } from '../drives/deletes.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
-import { enqueueNotification } from '../notifications/enqueue.js';
 import { enqueueOutboxEmail } from '../notifications/outbox.js';
-import { recalculateApplicationsForDrive } from '../results/engine.js';
 import { buildPaginated, parsePagination } from '../utils/pagination.js';
 import { getPgErrorCode, parseBigIntIdString, parsePositiveIntId } from '../utils/validation.js';
 
@@ -1233,101 +1232,19 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
     res.status(200).json({ message: 'Student deleted. Their email and register number are now free to reuse.' });
   });
 
-  // --- Super Admin-only deletes for companies, drives, and rounds ---
+  // --- Placement deletes (delegated to shared helpers used by both Officer and Super Admin) ---
   router.delete('/companies/:id', async (req, res) => {
     const companyId = parseBigIntIdString(req.params.id, 'company ID');
-
-    await deps.db.withTransaction(async (client) => {
-      const compRes = await client.query<{ id: string; name: string }>(
-        'SELECT id::text AS id, name FROM companies WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
-        [companyId],
-      );
-      const company = compRes.rows[0];
-      if (!company) {
-        throw new AppError(404, 'Company not found.');
-      }
-
-      const activeDrivesRes = await client.query<{ count: string }>(
-        'SELECT count(*)::text AS count FROM drives WHERE company_id = $1 AND deleted_at IS NULL',
-        [companyId],
-      );
-      const activeDrives = Number(activeDrivesRes.rows[0]!.count);
-      if (activeDrives > 0) {
-        throw new AppError(
-          409,
-          `Cannot delete "${company.name}" while it has ${activeDrives} active drive(s). Delete those drives first.`,
-        );
-      }
-
-      await client.query('UPDATE companies SET deleted_at = now() WHERE id = $1', [companyId]);
-      await writeAuditLog(client, {
-        actorId: req.auth!.user.id,
-        action: 'company.deleted',
-        details: { companyId, name: company.name },
-      });
-    });
-
+    await softDeleteCompany(deps.db, { companyId, actorId: req.auth!.user.id });
     res.status(200).json({ message: 'Company deleted.' });
   });
 
   router.delete('/drives/:id', async (req, res) => {
     const driveId = parseBigIntIdString(req.params.id, 'drive ID');
-
-    const notifiedStudents = await deps.db.withTransaction(async (client) => {
-      const driveRes = await client.query<{
-        id: string;
-        title: string;
-        status: string;
-        company_name: string;
-      }>(
-        `SELECT d.id::text AS id, d.title, d.status::text AS status, c.name AS company_name
-         FROM drives d
-         JOIN companies c ON c.id = d.company_id
-         WHERE d.id = $1 AND d.deleted_at IS NULL
-         FOR UPDATE`,
-        [driveId],
-      );
-      const drive = driveRes.rows[0];
-      if (!drive) {
-        throw new AppError(404, 'Drive not found.');
-      }
-
-      await client.query('UPDATE drives SET deleted_at = now() WHERE id = $1', [driveId]);
-
-      let notified = 0;
-      if (drive.status === 'published') {
-        const applicantsRes = await client.query<{ student_id: string }>(
-          `SELECT student_id::text AS student_id
-           FROM applications
-           WHERE drive_id = $1 AND status <> 'withdrawn'`,
-          [driveId],
-        );
-        for (const app of applicantsRes.rows) {
-          const sent = await enqueueNotification(client, {
-            userId: app.student_id,
-            driveId,
-            subject: `Drive removed: ${drive.company_name} — ${drive.title}`,
-            message: `The drive ${drive.company_name} — ${drive.title} has been removed by the placement office. Your past application record is preserved for history.`,
-            eventKey: `drive_deleted:${driveId}`,
-          });
-          if (sent) notified += 1;
-        }
-      }
-
-      await writeAuditLog(client, {
-        actorId: req.auth!.user.id,
-        action: 'drive.deleted',
-        details: {
-          driveId,
-          title: drive.title,
-          companyName: drive.company_name,
-          status: drive.status,
-          notifiedStudents: notified,
-        },
-      });
-      return notified;
+    const { notifiedStudents } = await softDeleteDrive(deps.db, {
+      driveId,
+      actorId: req.auth!.user.id,
     });
-
     res.status(200).json({
       message:
         notifiedStudents > 0
@@ -1340,53 +1257,11 @@ export function createSuperAdminRouter(deps: SuperAdminRouterDeps): Router {
   router.delete('/drives/:driveId/rounds/:roundId', async (req, res) => {
     const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
     const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
-
-    const result = await deps.db.withTransaction(async (client) => {
-      const roundRes = await client.query<{
-        id: string;
-        round_no: number;
-        name: string;
-        is_final: boolean;
-      }>(
-        `SELECT id::text AS id, round_no, name, is_final
-         FROM drive_rounds
-         WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL
-         FOR UPDATE`,
-        [roundId, driveId],
-      );
-      const round = roundRes.rows[0];
-      if (!round) {
-        throw new AppError(404, 'Round not found for this drive.');
-      }
-
-      await client.query('UPDATE drive_rounds SET deleted_at = now() WHERE id = $1', [roundId]);
-      await client.query(
-        'UPDATE round_results SET deleted_at = now() WHERE round_id = $1 AND deleted_at IS NULL',
-        [roundId],
-      );
-
-      const changes = await recalculateApplicationsForDrive(client, {
-        driveId,
-        reason: `Round ${round.round_no} (${round.name}) was removed.`,
-        notifyAllChanged: true,
-      });
-
-      await writeAuditLog(client, {
-        actorId: req.auth!.user.id,
-        action: 'drive.round_deleted',
-        details: {
-          driveId,
-          roundId,
-          roundNo: round.round_no,
-          roundName: round.name,
-          wasFinal: round.is_final,
-          recalculatedCount: changes.length,
-        },
-      });
-
-      return { recalculatedCount: changes.length };
+    const result = await softDeleteRound(deps.db, {
+      driveId,
+      roundId,
+      actorId: req.auth!.user.id,
     });
-
     res.status(200).json({ message: 'Round deleted.', ...result });
   });
 

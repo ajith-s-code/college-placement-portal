@@ -270,13 +270,22 @@ describe('table-driven RBAC matrix for all protected routes', () => {
       { label: 'GET /officer/companies', method: 'get', path: '/api/officer/companies', allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/companies', method: 'post', path: '/api/officer/companies', allowed: ['admin', 'super_admin'], body: {} },
       { label: 'PATCH /officer/companies/:id', method: 'patch', path: `/api/officer/companies/${fx.compId}`, allowed: ['admin', 'super_admin'], body: {} },
+      { label: 'DELETE /officer/companies/:id', method: 'delete', path: '/api/officer/companies/999999', allowed: ['admin', 'super_admin'] },
       { label: 'GET /officer/drives', method: 'get', path: '/api/officer/drives', allowed: ['admin', 'super_admin'] },
       { label: 'GET /officer/drives/:id', method: 'get', path: `/api/officer/drives/${fx.cseDriveId}`, allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives', method: 'post', path: '/api/officer/drives', allowed: ['admin', 'super_admin'], body: {} },
       { label: 'PATCH /officer/drives/:id', method: 'patch', path: `/api/officer/drives/${fx.cseDriveId}`, allowed: ['admin', 'super_admin'], body: {} },
+      { label: 'DELETE /officer/drives/:id', method: 'delete', path: '/api/officer/drives/999999', allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives/:id/status', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/status`, allowed: ['admin', 'super_admin'], body: {} },
       { label: 'PUT /officer/drives/:id/rounds', method: 'put', path: `/api/officer/drives/${fx.cseDriveId}/rounds`, allowed: ['admin', 'super_admin'], body: {} },
+      { label: 'DELETE /officer/drives/:d/rounds/:r', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/rounds/999999`, allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives/:id/attachments', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/attachments`, allowed: ['admin', 'super_admin'] },
+      { label: 'POST /officer/drives/:id/images', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/images`, allowed: ['admin', 'super_admin'] },
+      { label: 'DELETE /officer/drives/:id/images/:imgId', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/images/999999`, allowed: ['admin', 'super_admin'] },
+      { label: 'PUT /officer/drives/:id/next-steps', method: 'put', path: `/api/officer/drives/${fx.cseDriveId}/next-steps`, allowed: ['admin', 'super_admin'], body: {} },
+      { label: 'DELETE /officer/drives/:id/next-steps', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/next-steps`, allowed: ['admin', 'super_admin'] },
+      { label: 'POST /officer/drives/:id/next-steps/images', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/next-steps/images`, allowed: ['admin', 'super_admin'] },
+      { label: 'DELETE /officer/drives/:id/next-steps/images/:imgId', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/next-steps/images/999999`, allowed: ['admin', 'super_admin'] },
       { label: 'GET /officer/drives/:id/applications', method: 'get', path: `/api/officer/drives/${fx.cseDriveId}/applications`, allowed: ['admin', 'super_admin'] },
       { label: 'GET /officer/drives/:id/form-submissions', method: 'get', path: `/api/officer/drives/${fx.cseDriveId}/form-submissions`, allowed: ['admin', 'super_admin'] },
       { label: 'POST /officer/drives/:id/form-submissions/:s/confirm', method: 'post', path: `/api/officer/drives/${fx.cseDriveId}/form-submissions/${fx.stuCseId}/confirm`, allowed: ['admin', 'super_admin'] },
@@ -341,6 +350,7 @@ describe('table-driven RBAC matrix for all protected routes', () => {
 
       // Destructive delete tested last so earlier file-download matrix checks still find the row
       { label: 'DELETE /officer/drives/:id/attachments/:attId', method: 'delete', path: `/api/officer/drives/${fx.cseDriveId}/attachments/${fx.cseAttachmentId}`, allowed: ['admin', 'super_admin'] },
+      { label: 'GET /coordinator/drives/:id/details', method: 'get', path: `/api/coordinator/drives/${fx.cseDriveId}/details`, allowed: ['coordinator'] },
     ];
 
     const roles: RoleKey[] = ['anon', 'super_admin', 'admin', 'coordinator', 'student'];

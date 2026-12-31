@@ -1,5 +1,5 @@
 import { Upload } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
@@ -57,9 +57,16 @@ interface ResultPreview {
   }>;
 }
 
-export function OfficerResultsPage() {
+export function OfficerResultsPage({
+  subNav,
+  heading = 'Results desk',
+}: {
+  subNav?: ReactNode;
+  heading?: string;
+} = {}) {
   const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [confirmDeleteApp, setConfirmDeleteApp] = useState<ApplicantRow | null>(null);
 
   const [drives, setDrives] = useState<DriveOption[]>([]);
   const [selectedDriveId, setSelectedDriveId] = useState('');
@@ -205,7 +212,8 @@ export function OfficerResultsPage() {
         { method: 'DELETE' },
       );
       await loadDriveDetails(selectedDriveId);
-      setSuccess('Result removed.');
+      setConfirmDeleteApp(null);
+      setSuccess('Result hidden, status recalculated, and student notified.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not remove result.');
     } finally {
@@ -217,8 +225,10 @@ export function OfficerResultsPage() {
     <AppShell>
       <div className="space-y-6">
         <div className="border-b-2 border-ink pb-3">
-          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">Results desk</h1>
+          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">{heading}</h1>
         </div>
+
+        {subNav}
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadDrives()} />}
@@ -463,57 +473,86 @@ export function OfficerResultsPage() {
               ) : (
                 <ul className="divide-y divide-rule">
                   {applicants.map((a) => (
-                    <li
-                      key={a.applicationId}
-                      className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-ink">
-                          {a.registerNo} · {a.name}
-                        </p>
-                        <p className="text-xs text-slate-muted">
-                          {formatCourseStandalone({ name: a.departmentName, stream: a.departmentStream })}
-                        </p>
+                    <li key={a.applicationId} className="space-y-3 px-4 py-3.5 sm:px-5">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-ink">
+                            {a.registerNo} · {a.name}
+                          </p>
+                          <p className="text-xs text-slate-muted">
+                            {formatCourseStandalone({ name: a.departmentName, stream: a.departmentStream })}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusFlap status={a.status} />
+                          {a.status !== 'withdrawn' && selectedRoundId && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleUpdateSingle(a.applicationId, 'cleared')}
+                                className="min-h-[36px] rounded-[2px] border border-green bg-paper px-2.5 text-xs font-semibold text-green"
+                              >
+                                Cleared
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleUpdateSingle(a.applicationId, 'not_cleared')}
+                                className="min-h-[36px] rounded-[2px] border border-red bg-paper px-2.5 text-xs font-semibold text-red"
+                              >
+                                Not cleared
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleUpdateSingle(a.applicationId, 'absent')}
+                                className="min-h-[36px] rounded-[2px] border border-ink bg-paper px-2.5 text-xs font-semibold text-ink"
+                              >
+                                Absent
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmDeleteApp(a)}
+                                className="min-h-[36px] rounded-[2px] border border-red bg-paper px-2.5 text-xs font-semibold text-red"
+                              >
+                                Delete result
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusFlap status={a.status} />
-                        {a.status !== 'withdrawn' && selectedRoundId && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleUpdateSingle(a.applicationId, 'cleared')}
-                              className="min-h-[36px] rounded-[2px] border border-green bg-paper px-2.5 text-xs font-semibold text-green"
-                            >
-                              Cleared
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleUpdateSingle(a.applicationId, 'not_cleared')}
-                              className="min-h-[36px] rounded-[2px] border border-red bg-paper px-2.5 text-xs font-semibold text-red"
-                            >
-                              Not cleared
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleUpdateSingle(a.applicationId, 'absent')}
-                              className="min-h-[36px] rounded-[2px] border border-ink bg-paper px-2.5 text-xs font-semibold text-ink"
-                            >
-                              Absent
-                            </button>
+
+                      {confirmDeleteApp?.applicationId === a.applicationId && (
+                        <div
+                          role="alert"
+                          className="flex flex-col gap-2 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <p className="text-ink">
+                            Delete round result for <strong>{a.name}</strong> ({a.registerNo})? The
+                            record stays preserved, their status recalculates, and they will be
+                            notified.
+                          </p>
+                          <div className="flex shrink-0 gap-2">
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDeleteSingle(a.applicationId)}
-                              className="min-h-[36px] rounded-[2px] border border-rule bg-surface-alt px-2.5 text-xs font-semibold text-ink"
+                              className="min-h-[34px] rounded-[2px] bg-red px-3 py-1 text-xs font-semibold text-paper disabled:opacity-60"
                             >
-                              Remove
+                              Confirm delete
                             </button>
-                          </>
-                        )}
-                      </div>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteApp(null)}
+                              className="min-h-[34px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

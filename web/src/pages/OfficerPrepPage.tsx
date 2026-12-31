@@ -1,5 +1,5 @@
 import { Download, ExternalLink, Pencil, Plus, Upload } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
@@ -48,7 +48,13 @@ function formatAssignedCourses(item: PrepMaterial): string {
   return `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
 }
 
-export function OfficerPrepPage() {
+export function OfficerPrepPage({
+  subNav,
+  heading = 'Prep materials',
+}: {
+  subNav?: ReactNode;
+  heading?: string;
+} = {}) {
   const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [items, setItems] = useState<PrepMaterial[]>([]);
@@ -210,12 +216,14 @@ export function OfficerPrepPage() {
       <div className="space-y-6">
         <div className="border-b-2 border-ink pb-3">
           <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">
-            Prep materials
+            {heading}
           </h1>
           <p className="mt-1.5 text-sm text-slate-muted">
             Assign resources to all courses or only selected courses.
           </p>
         </div>
+
+        {subNav}
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadData(true)} />}
@@ -417,38 +425,47 @@ export function OfficerPrepPage() {
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       {editingId === item.id ? 'Close' : 'Edit'}
                     </button>
-                    {confirmDeleteId === item.id ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => void handleDelete(item.id)}
-                          className="min-h-[38px] rounded-[2px] bg-red px-3 text-sm font-semibold text-paper"
-                        >
-                          Confirm
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 text-sm font-semibold text-ink"
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(null);
-                          setConfirmDeleteId(item.id);
-                        }}
-                        className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 text-sm font-semibold text-red"
-                      >
-                        Delete
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(null);
+                        setConfirmDeleteId(item.id);
+                      }}
+                      className="min-h-[38px] rounded-[2px] border border-red bg-paper px-3 text-sm font-semibold text-red"
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
+
+                {confirmDeleteId === item.id && (
+                  <div
+                    role="alert"
+                    className="flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <p className="text-sm text-ink">
+                      Delete preparation material <strong>{item.title}</strong>? It will be hidden
+                      from student and staff Prep lists while history stays intact.
+                    </p>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleDelete(item.id)}
+                        className="min-h-[38px] rounded-[2px] bg-red px-3 py-1 text-sm font-semibold text-paper disabled:opacity-60"
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-sm font-semibold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {editingId === item.id && (
                   <div className="space-y-4 border-t border-rule pt-4">

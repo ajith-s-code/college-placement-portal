@@ -6,6 +6,7 @@ import { writeAuditLog } from '../auth/audit.js';
 import { generateOpaqueToken, sha256Hex } from '../auth/crypto.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
+import { softDeleteCompany, softDeleteDrive, softDeleteRound } from '../drives/deletes.js';
 import {
   MAX_DRIVE_IMAGES,
   MAX_NEXT_STEP_IMAGES,
@@ -350,6 +351,12 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       }
       throw err;
     }
+  });
+
+  router.delete('/companies/:id', async (req, res) => {
+    const companyId = parseBigIntIdString(req.params.id, 'company ID');
+    await softDeleteCompany(deps.db, { companyId, actorId: req.auth!.user.id });
+    res.status(200).json({ message: 'Company deleted.' });
   });
 
   // --- Drives ---
@@ -929,6 +936,32 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     });
 
     res.status(200).json({ drive: updated });
+  });
+
+  router.delete('/drives/:id', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const { notifiedStudents } = await softDeleteDrive(deps.db, {
+      driveId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({
+      message:
+        notifiedStudents > 0
+          ? `Drive deleted. ${notifiedStudents} registered student(s) notified.`
+          : 'Drive deleted.',
+      notifiedStudents,
+    });
+  });
+
+  router.delete('/drives/:driveId/rounds/:roundId', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+    const roundId = parseBigIntIdString(req.params.roundId, 'round ID');
+    const result = await softDeleteRound(deps.db, {
+      driveId,
+      roundId,
+      actorId: req.auth!.user.id,
+    });
+    res.status(200).json({ message: 'Round deleted.', ...result });
   });
 
   router.put('/drives/:id/rounds', async (req, res) => {

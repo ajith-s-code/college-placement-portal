@@ -7,6 +7,7 @@ import { AdminAuditLogPage } from './pages/AdminAuditLogPage';
 import { AdminDepartmentsPage } from './pages/AdminDepartmentsPage';
 import {
   AdminCompaniesPage,
+  AdminDriveDetailPage,
   AdminDrivesPage,
   AdminPrepPage,
   AdminResultsPage,
@@ -241,6 +242,14 @@ function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={['super_admin']}>
             <AdminDrivesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/placement/drives/:driveId"
+        element={
+          <ProtectedRoute allowedRoles={['super_admin']}>
+            <AdminDriveDetailPage />
           </ProtectedRoute>
         }
       />

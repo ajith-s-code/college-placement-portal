@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
@@ -51,7 +51,15 @@ const FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
-export function OfficerDrivesPage() {
+export function OfficerDrivesPage({
+  basePath = '/officer',
+  subNav,
+  heading = 'Drives',
+}: {
+  basePath?: string;
+  subNav?: ReactNode;
+  heading?: string;
+} = {}) {
   const navigate = useNavigate();
   const { config } = useAuth();
   const [statusFilter, setStatusFilter] = useState('');
@@ -167,7 +175,7 @@ export function OfficerDrivesPage() {
       setImageFiles([]);
       setSuccess('Draft drive created.');
       setShowCreate(false);
-      navigate(`/officer/drives/${res.drive.id}`);
+      navigate(`${basePath}/drives/${res.drive.id}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create drive.');
     } finally {
@@ -179,7 +187,7 @@ export function OfficerDrivesPage() {
     <AppShell>
       <div className="space-y-6">
         <div className="flex flex-col gap-3 border-b-2 border-ink pb-3 sm:flex-row sm:items-end sm:justify-between">
-          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">Drives</h1>
+          <h1 className="text-4xl font-extrabold leading-none text-ink sm:text-5xl">{heading}</h1>
           <button
             type="button"
             onClick={() => setShowCreate((v) => !v)}
@@ -189,6 +197,8 @@ export function OfficerDrivesPage() {
             {showCreate ? 'Close form' : 'New draft drive'}
           </button>
         </div>
+
+        {subNav}
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadDrives(true)} />}
@@ -511,7 +521,7 @@ export function OfficerDrivesPage() {
                     <p className="text-sm font-semibold text-ink">{drive.applicationCount}</p>
                     <div className="md:flex md:justify-end">
                       <Link
-                        to={`/officer/drives/${drive.id}`}
+                        to={`${basePath}/drives/${drive.id}`}
                         className="inline-flex min-h-[40px] w-full items-center justify-center rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-alt md:w-auto"
                       >
                         Manage

@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, Download, Plus, Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import { CompanyFormOfficerPanel } from '../components/CompanyFormOfficerPanel';
@@ -81,6 +81,7 @@ interface ApplicantRow {
 }
 
 interface EditableRound {
+  id?: string;
   roundNo: number;
   name: string;
   isFinal: boolean;
@@ -93,8 +94,15 @@ function toDatetimeLocalValue(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function OfficerDriveDetailPage() {
+export function OfficerDriveDetailPage({
+  basePath = '/officer',
+  subNav,
+}: {
+  basePath?: string;
+  subNav?: ReactNode;
+} = {}) {
   const { driveId } = useParams<{ driveId: string }>();
+  const navigate = useNavigate();
   const { config } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -133,6 +141,8 @@ export function OfficerDriveDetailPage() {
     null,
   );
   const [confirmDeleteAttId, setConfirmDeleteAttId] = useState<string | null>(null);
+  const [confirmDeleteDrive, setConfirmDeleteDrive] = useState(false);
+  const [confirmDeleteRound, setConfirmDeleteRound] = useState<EditableRound | null>(null);
   const [attFile, setAttFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -165,6 +175,7 @@ export function OfficerDriveDetailPage() {
       setNextStepsLink(d.nextSteps?.linkUrl ?? '');
       setRounds(
         d.rounds.map((r) => ({
+          id: r.id,
           roundNo: r.roundNo,
           name: r.name,
           isFinal: r.isFinal,
@@ -435,6 +446,39 @@ export function OfficerDriveDetailPage() {
     }
   };
 
+  const handleDeleteDrive = async () => {
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}`, { method: 'DELETE' });
+      navigate(basePath, { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete drive.');
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSavedRound = async (round: EditableRound) => {
+    if (!drive || !round.id) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}/rounds/${round.id}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteRound(null);
+      await loadDrive(false);
+      setSuccess(`Round "${round.name}" deleted and statuses recalculated.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete round.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteAttachment = async (attId: string) => {
     if (!drive) return;
     setError(null);
@@ -462,8 +506,10 @@ export function OfficerDriveDetailPage() {
   return (
     <AppShell>
       <div className="space-y-6">
+        {subNav}
+
         <Link
-          to="/officer"
+          to={basePath}
           className="inline-flex min-h-[38px] items-center gap-1.5 text-sm font-semibold text-board hover:underline underline-offset-2"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -600,8 +646,50 @@ export function OfficerDriveDetailPage() {
                       Cancel drive
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmStatus(null);
+                      setConfirmDeleteDrive(true);
+                    }}
+                    className="min-h-[42px] rounded-[2px] border border-red bg-paper px-4 py-2 text-sm font-semibold text-red hover:bg-surface-alt"
+                  >
+                    Delete drive
+                  </button>
                 </div>
               </div>
+
+              {confirmDeleteDrive && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <p className="text-sm text-ink">
+                    Delete drive <strong>{drive.companyName} — {drive.title}</strong>? It will be
+                    hidden from normal lists, past applications and results remain intact
+                    {drive.status === 'published'
+                      ? ', and registered students will be notified.'
+                      : '.'}
+                  </p>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleDeleteDrive()}
+                      className="min-h-[38px] rounded-[2px] bg-red px-3.5 py-1.5 text-sm font-semibold text-paper disabled:opacity-60"
+                    >
+                      {busy ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteDrive(false)}
+                      className="min-h-[38px] rounded-[2px] border border-ink bg-paper px-3 py-1.5 text-sm font-semibold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {showEdit && (
                 <form
@@ -913,7 +1001,11 @@ export function OfficerDriveDetailPage() {
                       </label>
                       <button
                         type="button"
-                        onClick={() => setRounds((prev) => prev.filter((_, i) => i !== idx))}
+                        onClick={() =>
+                          round.id
+                            ? setConfirmDeleteRound(round)
+                            : setRounds((prev) => prev.filter((_, i) => i !== idx))
+                        }
                         aria-label={`Remove round ${idx + 1}`}
                         className="inline-flex min-h-[38px] items-center justify-center rounded-[2px] border border-ink bg-paper px-2.5 text-ink hover:bg-rule"
                       >
@@ -922,6 +1014,35 @@ export function OfficerDriveDetailPage() {
                     </li>
                   ))}
                 </ul>
+
+                {confirmDeleteRound && (
+                  <div
+                    role="alert"
+                    className="flex flex-col gap-3 border border-red/40 border-l-4 border-l-red bg-surface-alt px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <p className="text-sm text-ink">
+                      Delete <strong>Round {confirmDeleteRound.roundNo}: {confirmDeleteRound.name}</strong>?
+                      Its results will be hidden and student statuses recalculated.
+                    </p>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteSavedRound(confirmDeleteRound)}
+                        className="min-h-[36px] rounded-[2px] bg-red px-3 py-1 text-xs font-semibold text-paper disabled:opacity-60"
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteRound(null)}
+                        className="min-h-[36px] rounded-[2px] border border-ink bg-paper px-3 py-1 text-xs font-semibold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   <button
