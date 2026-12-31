@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
 import type { DbPool } from '../db/types.js';
+import { loadDriveImages, loadDriveNextSteps } from '../drives/nextSteps.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { enqueueNotification } from '../notifications/enqueue.js';
@@ -197,6 +198,79 @@ export function createCoordinatorRouter(deps: CoordinatorRouterDeps): Router {
         pagination,
       ),
     );
+  });
+
+  router.get('/drives/:driveId/details', async (req, res) => {
+    const deptId = req.auth!.user.departmentId!;
+    const driveId = parseBigIntIdString(req.params.driveId, 'drive ID');
+
+    const driveRes = await deps.db.query<{
+      id: string;
+      title: string;
+      description: string | null;
+      location: string | null;
+      package_details: string | null;
+      company_link: string | null;
+      no_link_provided: boolean;
+      cgpa_note: string | null;
+      registration_type: 'in_portal' | 'company_form';
+      registration_url: string | null;
+    }>(
+      `SELECT
+         d.id::text AS id,
+         d.title,
+         d.description,
+         d.location,
+         d.package_details,
+         d.company_link,
+         d.no_link_provided,
+         d.cgpa_note,
+         d.registration_type::text AS registration_type,
+         d.registration_url
+       FROM drives d
+       JOIN drive_departments dd ON dd.drive_id = d.id
+       WHERE d.id = $1 AND dd.department_id = $2 AND d.status <> 'draft' AND d.deleted_at IS NULL`,
+      [driveId, deptId],
+    );
+    const drive = driveRes.rows[0];
+    if (!drive) {
+      throw new AppError(404, 'Drive not found in your course.');
+    }
+
+    const [images, nextSteps, roundsRes] = await Promise.all([
+      loadDriveImages(deps.db, driveId),
+      loadDriveNextSteps(deps.db, driveId),
+      deps.db.query<{ id: string; round_no: number; name: string; is_final: boolean }>(
+        `SELECT id::text AS id, round_no, name, is_final
+         FROM drive_rounds
+         WHERE drive_id = $1 AND deleted_at IS NULL
+         ORDER BY round_no ASC`,
+        [driveId],
+      ),
+    ]);
+
+    res.status(200).json({
+      drive: {
+        id: drive.id,
+        title: drive.title,
+        description: drive.description,
+        location: drive.location,
+        packageDetails: drive.package_details,
+        companyLink: drive.company_link,
+        noLinkProvided: drive.no_link_provided,
+        cgpaNote: drive.cgpa_note,
+        registrationType: drive.registration_type,
+        registrationUrl: drive.registration_url,
+        rounds: roundsRes.rows.map((r) => ({
+          id: r.id,
+          roundNo: r.round_no,
+          name: r.name,
+          isFinal: r.is_final,
+        })),
+        images,
+        nextSteps,
+      },
+    });
   });
 
   router.get('/drives/:driveId/eligible-not-registered', async (req, res) => {

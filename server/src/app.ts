@@ -54,7 +54,9 @@ export interface CreateAppOptions {
     | 'MAX_CSV_BYTES'
     | 'MAX_CSV_ROWS'
   > &
-    Partial<Pick<ServerEnv, 'DEMO_MODE' | 'UPLOADS_ENABLED' | 'CRON_SECRET'>>;
+    Partial<
+      Pick<ServerEnv, 'DEMO_MODE' | 'UPLOADS_ENABLED' | 'CRON_SECRET' | 'MAX_DRIVE_IMAGE_BYTES'>
+    >;
   mailer?: Mailer;
   storage?: FileStorage;
   verifyTurnstile?: TurnstileVerifier;
@@ -130,6 +132,8 @@ export function createApp(options: CreateAppOptions): Express {
     app.post('/api/student/profile/resume', uploadDisabled);
     app.post('/api/student/drives/:driveId/form-submitted', uploadDisabled);
     app.post('/api/officer/drives/:id/attachments', uploadDisabled);
+    app.post('/api/officer/drives/:id/images', uploadDisabled);
+    app.post('/api/officer/drives/:id/next-steps/images', uploadDisabled);
     app.post('/api/prep/upload', uploadDisabled);
   }
 
@@ -186,6 +190,7 @@ export function createApp(options: CreateAppOptions): Express {
       appBaseUrl: env.APP_BASE_URL,
       authTokenExpiryHours: env.AUTH_TOKEN_EXPIRY_HOURS,
       maxAttachmentBytes: env.MAX_ATTACHMENT_BYTES,
+      maxDriveImageBytes: env.MAX_DRIVE_IMAGE_BYTES ?? 4 * 1024 * 1024,
       maxCsvBytes: env.MAX_CSV_BYTES,
       maxCsvRows: env.MAX_CSV_ROWS,
     }),

@@ -4,6 +4,11 @@ import { z } from 'zod';
 import { writeAuditLog } from '../auth/audit.js';
 import { generateOpaqueToken, sha256Hex } from '../auth/crypto.js';
 import type { DbPool } from '../db/types.js';
+import {
+  canStudentSeeNextSteps,
+  loadDriveImages,
+  loadDriveNextSteps,
+} from '../drives/nextSteps.js';
 import { requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { enqueueOutboxEmail } from '../notifications/outbox.js';
@@ -665,6 +670,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       status: string;
       registration_type: 'in_portal' | 'company_form';
       registration_url: string | null;
+      company_link: string | null;
+      no_link_provided: boolean;
+      cgpa_note: string | null;
       company_name: string;
       company_website: string | null;
       is_open: boolean;
@@ -694,6 +702,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
          d.status::text AS status,
          d.registration_type::text AS registration_type,
          d.registration_url,
+         d.company_link,
+         d.no_link_provided,
+         d.cgpa_note,
          c.name AS company_name,
          c.website AS company_website,
          (d.status = 'published' AND d.deadline >= now()) AS is_open,
@@ -764,18 +775,24 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
       [driveId, userId],
     );
 
-    const attachmentsRes = await deps.db.query<{
-      id: string;
-      file_name: string;
-      file_id: string | null;
-      file_url: string;
-    }>(
-      `SELECT id::text AS id, file_name, file_id::text AS file_id, file_url
-       FROM drive_attachments
-       WHERE drive_id = $1
-       ORDER BY id ASC`,
-      [driveId],
-    );
+    const [attachmentsRes, images, canSeeNextSteps] = await Promise.all([
+      deps.db.query<{
+        id: string;
+        file_name: string;
+        file_id: string | null;
+        file_url: string;
+      }>(
+        `SELECT id::text AS id, file_name, file_id::text AS file_id, file_url
+         FROM drive_attachments
+         WHERE drive_id = $1
+         ORDER BY id ASC`,
+        [driveId],
+      ),
+      loadDriveImages(deps.db, driveId),
+      canStudentSeeNextSteps(deps.db, driveId, userId),
+    ]);
+
+    const nextSteps = canSeeNextSteps ? await loadDriveNextSteps(deps.db, driveId) : null;
 
     res.status(200).json({
       drive: {
@@ -791,6 +808,9 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
         status: drive.status,
         registrationType: drive.registration_type,
         registrationUrl: drive.registration_url,
+        companyLink: drive.company_link,
+        noLinkProvided: drive.no_link_provided,
+        cgpaNote: drive.cgpa_note,
         isOpen: drive.is_open,
         companyName: drive.company_name,
         companyWebsite: drive.company_website,
@@ -820,6 +840,8 @@ export function createStudentRouter(deps: StudentRouterDeps): Router {
           fileId: att.file_id,
           downloadUrl: att.file_id ? `/api/files/${att.file_id}` : att.file_url,
         })),
+        images,
+        nextSteps,
       },
     });
   });

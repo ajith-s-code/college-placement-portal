@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import type { DbPool } from '../db/types.js';
+import { canStudentSeeNextSteps } from '../drives/nextSteps.js';
 import { requirePasswordChanged } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import type { FileStorage } from '../storage/types.js';
@@ -24,7 +25,13 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
       original_name: string;
       mime_type: string;
       size_bytes: string;
-      purpose: 'student_resume' | 'drive_attachment' | 'prep_material' | 'form_proof';
+      purpose:
+        | 'student_resume'
+        | 'drive_attachment'
+        | 'prep_material'
+        | 'form_proof'
+        | 'drive_image'
+        | 'next_step_image';
       owner_id: string;
       drive_id: string | null;
     }>(
@@ -60,12 +67,12 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
       if (!isOwnerStudent && !isOfficerOrAdmin) {
         throw new AppError(403, 'You do not have permission to view this submission screenshot.');
       }
-    } else if (file.purpose === 'drive_attachment') {
+    } else if (file.purpose === 'drive_attachment' || file.purpose === 'drive_image') {
       if (!file.drive_id) {
-        throw new AppError(403, 'You do not have permission to download this attachment.');
+        throw new AppError(403, 'You do not have permission to download this file.');
       }
       if (authUser.role === 'admin' || authUser.role === 'super_admin') {
-        // Officers and Super Admins can download any drive attachment.
+        // Officers and Super Admins can download any drive attachment or image.
       } else if (authUser.role === 'coordinator') {
         const deptCheck = await deps.db.query(
           `SELECT 1 FROM drive_departments
@@ -73,7 +80,7 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
           [file.drive_id, authUser.departmentId],
         );
         if (!deptCheck.rows[0]) {
-          throw new AppError(403, 'You do not have permission to download this attachment.');
+          throw new AppError(403, 'You do not have permission to view this file.');
         }
       } else if (authUser.role === 'student') {
         const studentCheck = await deps.db.query(
@@ -83,14 +90,41 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
            )
            OR EXISTS (
              SELECT 1 FROM applications a WHERE a.drive_id = $1 AND a.student_id = $2
+           )
+           OR EXISTS (
+             SELECT 1 FROM drive_form_tracking ft WHERE ft.drive_id = $1 AND ft.student_id = $2
            )`,
           [file.drive_id, authUser.id],
         );
         if (!studentCheck.rows[0]) {
-          throw new AppError(403, 'You do not have permission to download this attachment.');
+          throw new AppError(403, 'You do not have permission to view this file.');
         }
       } else {
-        throw new AppError(403, 'You do not have permission to download this attachment.');
+        throw new AppError(403, 'You do not have permission to view this file.');
+      }
+    } else if (file.purpose === 'next_step_image') {
+      if (!file.drive_id) {
+        throw new AppError(403, 'You do not have permission to view this image.');
+      }
+      if (authUser.role === 'admin' || authUser.role === 'super_admin') {
+        // Officers and Super Admins can view any Next steps image.
+      } else if (authUser.role === 'coordinator') {
+        const deptCheck = await deps.db.query(
+          `SELECT 1 FROM drive_departments dd
+           JOIN drives d ON d.id = dd.drive_id
+           WHERE dd.drive_id = $1 AND dd.department_id = $2 AND d.status <> 'draft' AND d.deleted_at IS NULL`,
+          [file.drive_id, authUser.departmentId],
+        );
+        if (!deptCheck.rows[0]) {
+          throw new AppError(403, 'You do not have permission to view this image.');
+        }
+      } else if (authUser.role === 'student') {
+        const allowed = await canStudentSeeNextSteps(deps.db, file.drive_id, authUser.id);
+        if (!allowed) {
+          throw new AppError(403, 'You do not have permission to view this image.');
+        }
+      } else {
+        throw new AppError(403, 'You do not have permission to view this image.');
       }
     } else if (file.purpose === 'prep_material') {
       if (authUser.role === 'admin' || authUser.role === 'super_admin') {
@@ -143,8 +177,10 @@ export function createFilesRouter(deps: FilesRouterDeps): Router {
     const allowInline =
       req.query.inline === '1' &&
       ((file.purpose === 'student_resume' && file.mime_type === 'application/pdf') ||
-        (file.purpose === 'form_proof' &&
-          ['image/png', 'image/jpeg', 'application/pdf'].includes(file.mime_type)));
+        ((file.purpose === 'form_proof' ||
+          file.purpose === 'drive_image' ||
+          file.purpose === 'next_step_image') &&
+          ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(file.mime_type)));
 
     res.setHeader('Content-Type', file.mime_type);
     res.setHeader('Content-Length', file.size_bytes);

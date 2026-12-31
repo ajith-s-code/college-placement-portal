@@ -13,11 +13,28 @@ import {
   LoadingBoard,
   SuccessBanner,
 } from '../components/FeedbackStates';
+import { ImagePickerPreview } from '../components/ImagePickerPreview';
 import { StatusFlap, type BoardStatus } from '../components/StatusFlap';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseStandalone } from '../lib/courses';
 import { formatCgpa } from '../lib/format';
 import { formatDateTime, formatDriveDate } from '../lib/time';
+
+interface DriveImage {
+  id: string;
+  fileId: string;
+  url: string;
+  fileName: string;
+}
+
+interface NextStepsData {
+  instructions: string;
+  linkUrl: string | null;
+  revision: number;
+  postedAt: string;
+  updatedAt: string;
+  images: DriveImage[];
+}
 
 interface DriveDetail {
   id: string;
@@ -26,6 +43,7 @@ interface DriveDetail {
   description: string | null;
   location: string | null;
   packageDetails: string | null;
+  cgpaNote: string | null;
   driveEmail: string | null;
   driveDate: string;
   deadline: string;
@@ -33,6 +51,9 @@ interface DriveDetail {
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   registrationType: 'in_portal' | 'company_form';
   registrationUrl: string | null;
+  companyLink: string | null;
+  noLinkProvided: boolean;
+  publishWarnings?: string[];
   matchingStudentCount?: number;
   consentedExportCount?: number;
   consentedMissingResumeCount?: number;
@@ -40,6 +61,8 @@ interface DriveDetail {
   batchYears: number[];
   rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
   attachments: Array<{ id: string; fileName: string; fileId: string | null; downloadUrl: string }>;
+  images?: DriveImage[];
+  nextSteps?: NextStepsData | null;
 }
 
 interface ApplicantRow {
@@ -83,14 +106,28 @@ export function OfficerDriveDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Edit eligibility state
+  // Edit eligibility & drive details state
   const [showEdit, setShowEdit] = useState(false);
   const [editDeptIds, setEditDeptIds] = useState<number[]>([]);
   const [editBatchesText, setEditBatchesText] = useState('');
   const [editMaxArrears, setEditMaxArrears] = useState('');
   const [editDeadlineLocal, setEditDeadlineLocal] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editPackage, setEditPackage] = useState('');
+  const [editCgpaNote, setEditCgpaNote] = useState('');
   const [editRegType, setEditRegType] = useState<'in_portal' | 'company_form'>('in_portal');
   const [editRegUrl, setEditRegUrl] = useState('');
+  const [editCompanyLink, setEditCompanyLink] = useState('');
+  const [editNoLink, setEditNoLink] = useState(false);
+
+  // Optional drive images & Next steps state
+  const [newDriveImages, setNewDriveImages] = useState<File[]>([]);
+  const [nextStepsText, setNextStepsText] = useState('');
+  const [nextStepsLink, setNextStepsLink] = useState('');
+  const [notifyNextSteps, setNotifyNextSteps] = useState(true);
+  const [newNextStepImages, setNewNextStepImages] = useState<File[]>([]);
+  const [confirmDeleteNextSteps, setConfirmDeleteNextSteps] = useState(false);
 
   const [confirmStatus, setConfirmStatus] = useState<'published' | 'closed' | 'cancelled' | null>(
     null,
@@ -116,8 +153,16 @@ export function OfficerDriveDetailPage() {
       setEditBatchesText(d.batchYears.join(', '));
       setEditMaxArrears(d.maxArrears === null ? '' : String(d.maxArrears));
       setEditDeadlineLocal(toDatetimeLocalValue(d.deadline));
+      setEditDescription(d.description ?? '');
+      setEditLocation(d.location ?? '');
+      setEditPackage(d.packageDetails ?? '');
+      setEditCgpaNote(d.cgpaNote ?? '');
       setEditRegType(d.registrationType ?? 'in_portal');
       setEditRegUrl(d.registrationUrl ?? '');
+      setEditCompanyLink(d.companyLink ?? '');
+      setEditNoLink(Boolean(d.noLinkProvided));
+      setNextStepsText(d.nextSteps?.instructions ?? '');
+      setNextStepsLink(d.nextSteps?.linkUrl ?? '');
       setRounds(
         d.rounds.map((r) => ({
           roundNo: r.roundNo,
@@ -150,27 +195,38 @@ export function OfficerDriveDetailPage() {
 
     setBusy(true);
     try {
-      const res = await apiRequest<{ drive: { id: string; notifiedStudents?: number } }>(
-        `/api/officer/drives/${drive.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            departmentIds: editDeptIds,
-            batchYears: parsedBatches,
-            maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
-            deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
-            registrationType: editRegType,
-            registrationUrl: editRegType === 'company_form' ? editRegUrl.trim() : null,
-          }),
-        },
-      );
+      const res = await apiRequest<{
+        drive: { id: string; notifiedStudents?: number; warnings?: string[] };
+      }>(`/api/officer/drives/${drive.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          departmentIds: editDeptIds,
+          batchYears: parsedBatches,
+          maxArrears: editMaxArrears.trim() === '' ? null : Number(editMaxArrears),
+          deadline: editDeadlineLocal ? new Date(editDeadlineLocal).toISOString() : undefined,
+          description: editDescription.trim() || null,
+          location: editLocation.trim() || null,
+          packageDetails: editPackage.trim() || null,
+          cgpaNote: editCgpaNote.trim() || null,
+          registrationType: editRegType,
+          registrationUrl: editRegType === 'company_form' ? editRegUrl.trim() : null,
+          companyLink:
+            editRegType === 'in_portal' && !editNoLink && editCompanyLink.trim()
+              ? editCompanyLink.trim()
+              : null,
+          noLinkProvided: editRegType === 'in_portal' ? editNoLink : false,
+        }),
+      });
       setShowEdit(false);
       await loadDrive(false);
       const count = res.drive.notifiedStudents ?? 0;
+      const warnCount = res.drive.warnings?.length ?? 0;
       setSuccess(
         count > 0
-          ? `Eligibility updated. Notified ${count} newly eligible ${count === 1 ? 'student' : 'students'}.`
-          : 'Eligibility updated.',
+          ? `Drive updated. Notified ${count} newly eligible ${count === 1 ? 'student' : 'students'}.`
+          : warnCount > 0
+            ? 'Drive updated. See warning below for missing publish details.'
+            : 'Drive updated.',
       );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not update eligibility.');
@@ -257,6 +313,128 @@ export function OfficerDriveDetailPage() {
     }
   };
 
+  const handleUploadDriveImages = async () => {
+    if (!drive || newDriveImages.length === 0) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      for (const img of newDriveImages) {
+        const formData = new FormData();
+        formData.append('file', img);
+        await apiRequest(`/api/officer/drives/${drive.id}/images`, {
+          method: 'POST',
+          body: formData,
+        });
+      }
+      setNewDriveImages([]);
+      await loadDrive(false);
+      setSuccess('Drive images uploaded.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not upload images.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDriveImage = async (imageId: string) => {
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}/images/${imageId}`, {
+        method: 'DELETE',
+      });
+      await loadDrive(false);
+      setSuccess('Image removed.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not remove image.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveNextSteps = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ notifiedStudents: number }>(
+        `/api/officer/drives/${drive.id}/next-steps`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            instructions: nextStepsText.trim(),
+            linkUrl: nextStepsLink.trim() || null,
+            notifyStudents: notifyNextSteps,
+          }),
+        },
+      );
+      if (config.uploadsEnabled && newNextStepImages.length > 0) {
+        for (const img of newNextStepImages) {
+          const formData = new FormData();
+          formData.append('file', img);
+          await apiRequest(`/api/officer/drives/${drive.id}/next-steps/images`, {
+            method: 'POST',
+            body: formData,
+          });
+        }
+        setNewNextStepImages([]);
+      }
+      await loadDrive(false);
+      setSuccess(
+        res.notifiedStudents > 0
+          ? `Next steps saved. Notified ${res.notifiedStudents} ${res.notifiedStudents === 1 ? 'student' : 'students'}.`
+          : 'Next steps saved.',
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save Next steps.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteNextSteps = async () => {
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}/next-steps`, { method: 'DELETE' });
+      setConfirmDeleteNextSteps(false);
+      setNextStepsText('');
+      setNextStepsLink('');
+      setNewNextStepImages([]);
+      await loadDrive(false);
+      setSuccess('Next steps removed.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not remove Next steps.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteNextStepImage = async (imageId: string) => {
+    if (!drive) return;
+    setError(null);
+    setSuccess(null);
+    setBusy(true);
+    try {
+      await apiRequest(`/api/officer/drives/${drive.id}/next-steps/images/${imageId}`, {
+        method: 'DELETE',
+      });
+      await loadDrive(false);
+      setSuccess('Image removed.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not remove image.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDeleteAttachment = async (attId: string) => {
     if (!drive) return;
     setError(null);
@@ -332,6 +510,12 @@ export function OfficerDriveDetailPage() {
                     </p>
                   )}
                   <p className="mt-1 text-sm text-ink">
+                    <strong>Location:</strong> {drive.location || 'Not announced yet'} ·{' '}
+                    <strong>Package:</strong> {drive.packageDetails || 'Not announced yet'} ·{' '}
+                    <strong>CGPA note (info only):</strong>{' '}
+                    {drive.cgpaNote || 'Not announced yet'}
+                  </p>
+                  <p className="mt-1 text-sm text-ink">
                     <strong>Registration:</strong>{' '}
                     {drive.registrationType === 'company_form' ? 'Company form' : 'In portal'}
                     {drive.registrationType === 'company_form' && drive.registrationUrl && (
@@ -348,7 +532,37 @@ export function OfficerDriveDetailPage() {
                         </a>
                       </>
                     )}
+                    {drive.registrationType === 'in_portal' && drive.companyLink && (
+                      <>
+                        {' '}
+                        ·{' '}
+                        <a
+                          href={drive.companyLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-board underline underline-offset-2"
+                        >
+                          Company link
+                        </a>
+                      </>
+                    )}
+                    {drive.registrationType === 'in_portal' &&
+                      !drive.companyLink &&
+                      drive.noLinkProvided && (
+                        <span className="text-slate-muted"> · No link provided</span>
+                      )}
                   </p>
+                  {drive.publishWarnings && drive.publishWarnings.length > 0 && (
+                    <div
+                      role="alert"
+                      className="mt-3 border border-ink bg-amber px-3 py-2 text-sm font-semibold text-ink"
+                    >
+                      {drive.status === 'published'
+                        ? 'Missing details (existing drive stays editable): '
+                        : 'Required before publishing: '}
+                      {drive.publishWarnings.join(' ')}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
@@ -449,7 +663,7 @@ export function OfficerDriveDetailPage() {
                         <option value="company_form">Company form</option>
                       </select>
                     </div>
-                    {editRegType === 'company_form' && (
+                    {editRegType === 'company_form' ? (
                       <div>
                         <label htmlFor="edit-reg-url" className="block text-sm font-semibold text-ink">
                           Company form link (https://)
@@ -464,7 +678,86 @@ export function OfficerDriveDetailPage() {
                           className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
                         />
                       </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="edit-company-link"
+                          className="block text-sm font-semibold text-ink"
+                        >
+                          Company link (https://)
+                        </label>
+                        <input
+                          id="edit-company-link"
+                          type="url"
+                          disabled={editNoLink}
+                          value={editNoLink ? '' : editCompanyLink}
+                          onChange={(e) => setEditCompanyLink(e.target.value)}
+                          placeholder="https://company.example/careers"
+                          className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm disabled:bg-surface-alt disabled:opacity-60"
+                        />
+                        <label className="inline-flex items-center gap-2 text-sm text-ink">
+                          <input
+                            type="checkbox"
+                            checked={editNoLink}
+                            onChange={(e) => setEditNoLink(e.target.checked)}
+                          />
+                          <span>No link provided</span>
+                        </label>
+                      </div>
                     )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="edit-location" className="block text-sm font-semibold text-ink">
+                        Location (optional)
+                      </label>
+                      <input
+                        id="edit-location"
+                        type="text"
+                        value={editLocation}
+                        onChange={(e) => setEditLocation(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-package" className="block text-sm font-semibold text-ink">
+                        Package (optional)
+                      </label>
+                      <input
+                        id="edit-package"
+                        type="text"
+                        value={editPackage}
+                        onChange={(e) => setEditPackage(e.target.value)}
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-cgpa-note" className="block text-sm font-semibold text-ink">
+                        CGPA note (info only)
+                      </label>
+                      <input
+                        id="edit-cgpa-note"
+                        type="text"
+                        value={editCgpaNote}
+                        onChange={(e) => setEditCgpaNote(e.target.value)}
+                        placeholder="Does not block registration"
+                        className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="edit-description" className="block text-sm font-semibold text-ink">
+                      Company / job details (required to publish)
+                    </label>
+                    <textarea
+                      id="edit-description"
+                      rows={3}
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      className="mt-1 block w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-sm"
+                    />
                   </div>
 
                   <DepartmentStreamPicker
@@ -651,6 +944,191 @@ export function OfficerDriveDetailPage() {
                   >
                     Save rounds
                   </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Optional Drive Images */}
+            <section className="border border-ink bg-paper">
+              <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
+                <h2 className="font-board text-lg font-bold text-paper">Drive images</h2>
+              </div>
+              <div className="space-y-4 px-4 py-5 sm:px-6">
+                {(drive.images ?? []).length > 0 && (
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {(drive.images ?? []).map((img) => (
+                      <li key={img.id} className="border border-rule bg-paper p-2">
+                        <img
+                          src={img.url}
+                          alt={img.fileName}
+                          className="h-32 w-full bg-surface-alt object-contain"
+                        />
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="truncate text-xs text-slate-muted">{img.fileName}</span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteDriveImage(img.id)}
+                            className="min-h-[30px] shrink-0 rounded-[2px] border border-red px-2 text-xs font-semibold text-red"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <ImagePickerPreview
+                  id="detail-drive-images"
+                  label="Add drive images"
+                  files={newDriveImages}
+                  maxFiles={5}
+                  existingCount={(drive.images ?? []).length}
+                  uploadsEnabled={config.uploadsEnabled}
+                  onChange={setNewDriveImages}
+                  disabled={busy}
+                />
+
+                {config.uploadsEnabled && newDriveImages.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleUploadDriveImages()}
+                    className="min-h-[40px] rounded-[2px] bg-board px-4 py-1.5 text-sm font-semibold text-paper disabled:opacity-60"
+                  >
+                    {busy ? 'Uploading…' : `Upload ${newDriveImages.length} ${newDriveImages.length === 1 ? 'image' : 'images'}`}
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* Next steps (registered / submitted / confirmed students & staff only) */}
+            <section className="border border-ink bg-paper">
+              <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
+                <h2 className="font-board text-lg font-bold text-paper">Next steps</h2>
+              </div>
+              <form
+                onSubmit={(e) => void handleSaveNextSteps(e)}
+                className="space-y-4 px-4 py-5 sm:px-6"
+              >
+                <p className="text-sm text-slate-muted">
+                  Visible only to active registered students (and submitted/confirmed company-form
+                  students), plus staff allowed to view this drive. Never shown to rejected or
+                  withdrawn students.
+                </p>
+
+                <div>
+                  <label htmlFor="next-steps-text" className="block text-sm font-semibold text-ink">
+                    Instructions
+                  </label>
+                  <textarea
+                    id="next-steps-text"
+                    rows={4}
+                    required
+                    value={nextStepsText}
+                    onChange={(e) => setNextStepsText(e.target.value)}
+                    placeholder="Join the briefing group, carry your college ID, or report to Auditorium..."
+                    className="mt-1 block w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-sm text-ink"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="next-steps-link" className="block text-sm font-semibold text-ink">
+                    Link (optional, https:// only)
+                  </label>
+                  <input
+                    id="next-steps-link"
+                    type="url"
+                    value={nextStepsLink}
+                    onChange={(e) => setNextStepsLink(e.target.value)}
+                    placeholder="https://example.edu/next-step"
+                    className="mt-1 block min-h-[40px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
+                  />
+                </div>
+
+                {drive.nextSteps && drive.nextSteps.images.length > 0 && (
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {drive.nextSteps.images.map((img) => (
+                      <li key={img.id} className="border border-rule bg-paper p-2">
+                        <img
+                          src={img.url}
+                          alt={img.fileName}
+                          className="h-32 w-full bg-surface-alt object-contain"
+                        />
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="truncate text-xs text-slate-muted">{img.fileName}</span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteNextStepImage(img.id)}
+                            className="min-h-[30px] shrink-0 rounded-[2px] border border-red px-2 text-xs font-semibold text-red"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <ImagePickerPreview
+                  id="next-steps-images"
+                  label="Next steps images (such as a QR code)"
+                  files={newNextStepImages}
+                  maxFiles={3}
+                  existingCount={drive.nextSteps?.images.length ?? 0}
+                  uploadsEnabled={config.uploadsEnabled}
+                  onChange={setNewNextStepImages}
+                  disabled={busy}
+                />
+
+                <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={notifyNextSteps}
+                    onChange={(e) => setNotifyNextSteps(e.target.checked)}
+                  />
+                  <span>Notify registered students</span>
+                </label>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={busy || !nextStepsText.trim()}
+                    className="min-h-[42px] rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper disabled:opacity-60"
+                  >
+                    {busy ? 'Saving…' : drive.nextSteps ? 'Update Next steps' : 'Post Next steps'}
+                  </button>
+                  {drive.nextSteps && !confirmDeleteNextSteps && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteNextSteps(true)}
+                      className="min-h-[42px] rounded-[2px] border border-red bg-paper px-4 py-2 text-sm font-semibold text-red"
+                    >
+                      Remove Next steps
+                    </button>
+                  )}
+                  {confirmDeleteNextSteps && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteNextSteps()}
+                        className="min-h-[42px] rounded-[2px] bg-red px-4 py-2 text-sm font-semibold text-paper"
+                      >
+                        Confirm remove
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteNextSteps(false)}
+                        className="min-h-[42px] rounded-[2px] border border-ink bg-paper px-4 py-2 text-sm font-semibold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
                 </div>
               </form>
             </section>

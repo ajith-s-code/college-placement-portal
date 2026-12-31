@@ -14,12 +14,29 @@ import {
 } from '../lib/formStatus';
 import { formatDateTime, formatDriveDate, formatTimeLeft } from '../lib/time';
 
+interface DriveImage {
+  id: string;
+  fileId: string;
+  url: string;
+  fileName: string;
+}
+
+interface NextStepsData {
+  instructions: string;
+  linkUrl: string | null;
+  revision: number;
+  postedAt: string;
+  updatedAt: string;
+  images: DriveImage[];
+}
+
 interface DriveDetail {
   id: string;
   title: string;
   description: string | null;
   location: string | null;
   packageDetails: string | null;
+  cgpaNote?: string | null;
   driveEmail: string | null;
   driveDate: string;
   deadline: string;
@@ -27,6 +44,8 @@ interface DriveDetail {
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   registrationType: 'in_portal' | 'company_form';
   registrationUrl: string | null;
+  companyLink?: string | null;
+  noLinkProvided?: boolean;
   isOpen: boolean;
   companyName: string;
   companyWebsite: string | null;
@@ -47,6 +66,8 @@ interface DriveDetail {
     fileId: string | null;
     downloadUrl: string;
   }>;
+  images?: DriveImage[];
+  nextSteps?: NextStepsData | null;
 }
 
 export function StudentDriveDetailPage() {
@@ -563,17 +584,17 @@ export function StudentDriveDetailPage() {
                 )}
 
               {/* Key facts row */}
-              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-rule bg-surface-alt px-4 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-5">
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-rule bg-surface-alt px-4 py-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3">
                 <div>
                   <dt className="text-xs font-semibold text-slate-muted">Location</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
-                    {drive.location || 'Not specified'}
+                    {drive.location || 'Not announced yet'}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-semibold text-slate-muted">Package</dt>
                   <dd className="mt-0.5 text-base font-semibold text-ink">
-                    {drive.packageDetails || 'Not specified'}
+                    {drive.packageDetails || 'Not announced yet'}
                   </dd>
                 </div>
                 <div>
@@ -594,6 +615,14 @@ export function StudentDriveDetailPage() {
                     {drive.maxArrears === null ? 'No arrear limit' : `Max ${drive.maxArrears} arrears`}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-xs font-semibold text-slate-muted">
+                    CGPA note (information only)
+                  </dt>
+                  <dd className="mt-0.5 text-base font-semibold text-ink">
+                    {drive.cgpaNote || 'Not announced yet'}
+                  </dd>
+                </div>
               </dl>
 
               {drive.description && (
@@ -605,8 +634,42 @@ export function StudentDriveDetailPage() {
                 </div>
               )}
 
-              {(drive.companyWebsite || drive.driveEmail) && (
+              {drive.images && drive.images.length > 0 && (
+                <div className="border-t border-rule px-4 py-4 sm:px-6">
+                  <h2 className="text-lg font-bold text-ink">Images</h2>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {drive.images.map((img) => (
+                      <a
+                        key={img.id}
+                        href={img.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block border border-rule bg-surface-alt p-2"
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.fileName}
+                          className="max-h-72 w-full object-contain"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(drive.companyLink || drive.companyWebsite || drive.driveEmail) && (
                 <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-rule px-4 py-3 text-sm sm:px-6">
+                  {drive.companyLink && (
+                    <a
+                      href={drive.companyLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-board hover:underline underline-offset-2"
+                    >
+                      Company link (opens another website)
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  )}
                   {drive.companyWebsite && (
                     <a
                       href={drive.companyWebsite}
@@ -627,13 +690,61 @@ export function StudentDriveDetailPage() {
               )}
             </section>
 
+            {/* Next steps (only sent by the server to registered / submitted / confirmed students) */}
+            {drive.nextSteps && (
+              <section className="border-2 border-board bg-paper">
+                <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
+                  <h2 className="font-board text-lg font-bold text-paper">Next steps</h2>
+                </div>
+                <div className="space-y-4 px-4 py-5 sm:px-6">
+                  <p className="whitespace-pre-line text-base leading-relaxed text-ink">
+                    {drive.nextSteps.instructions}
+                  </p>
+                  {drive.nextSteps.linkUrl && (
+                    <a
+                      href={drive.nextSteps.linkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-[2px] bg-board px-4 py-2 text-sm font-semibold text-paper hover:bg-ink"
+                    >
+                      Open link (opens another website)
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  )}
+                  {drive.nextSteps.images.length > 0 && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {drive.nextSteps.images.map((img) => (
+                        <a
+                          key={img.id}
+                          href={img.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block border border-rule bg-surface-alt p-2"
+                        >
+                          <img
+                            src={img.url}
+                            alt={img.fileName}
+                            className="max-h-72 w-full object-contain"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
             {/* Round Progress */}
             <section className="border border-ink bg-paper">
               <div className="border-b border-ink bg-board px-4 py-2.5 sm:px-6">
                 <h2 className="font-board text-lg font-bold text-paper">Selection rounds</h2>
               </div>
               <div className="px-4 py-5 sm:px-6">
-                <RoundProgressLine rounds={drive.rounds} />
+                {drive.rounds.length === 0 ? (
+                  <p className="text-sm font-semibold text-slate-muted">Not announced yet</p>
+                ) : (
+                  <RoundProgressLine rounds={drive.rounds} />
+                )}
               </div>
             </section>
 

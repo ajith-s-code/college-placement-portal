@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 import { AppShell } from '../components/AppShell';
 import {
   DepartmentStreamPicker,
@@ -12,6 +13,7 @@ import {
   LoadingBoard,
   SuccessBanner,
 } from '../components/FeedbackStates';
+import { ImagePickerPreview } from '../components/ImagePickerPreview';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatDateTime, formatDriveDate } from '../lib/time';
 
@@ -51,6 +53,7 @@ const FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
 
 export function OfficerDrivesPage() {
   const navigate = useNavigate();
+  const { config } = useAuth();
   const [statusFilter, setStatusFilter] = useState('');
   const [drives, setDrives] = useState<DriveSummary[]>([]);
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
@@ -65,6 +68,7 @@ export function OfficerDrivesPage() {
   const [title, setTitle] = useState('');
   const [location, setLocation] = useState('');
   const [packageDetails, setPackageDetails] = useState('');
+  const [cgpaNote, setCgpaNote] = useState('');
   const [driveEmail, setDriveEmail] = useState('');
   const [description, setDescription] = useState('');
   const [driveDate, setDriveDate] = useState('2027-02-15');
@@ -72,6 +76,9 @@ export function OfficerDrivesPage() {
   const [maxArrears, setMaxArrears] = useState('0');
   const [registrationType, setRegistrationType] = useState<'in_portal' | 'company_form'>('in_portal');
   const [registrationUrl, setRegistrationUrl] = useState('');
+  const [companyLink, setCompanyLink] = useState('');
+  const [noLinkProvided, setNoLinkProvided] = useState(false);
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [batchYearsText, setBatchYearsText] = useState('2026');
   const [selectedDeptIds, setSelectedDeptIds] = useState<number[]>([]);
   const [creating, setCreating] = useState(false);
@@ -129,6 +136,7 @@ export function OfficerDrivesPage() {
           title: title.trim(),
           location: location.trim() || null,
           packageDetails: packageDetails.trim() || null,
+          cgpaNote: cgpaNote.trim() || null,
           driveEmail: driveEmail.trim() || null,
           description: description.trim() || null,
           driveDate,
@@ -136,11 +144,27 @@ export function OfficerDrivesPage() {
           maxArrears: maxArrears.trim() === '' ? null : Number(maxArrears),
           registrationType,
           registrationUrl: registrationType === 'company_form' ? registrationUrl.trim() : null,
+          companyLink:
+            registrationType === 'in_portal' && !noLinkProvided && companyLink.trim()
+              ? companyLink.trim()
+              : null,
+          noLinkProvided: registrationType === 'in_portal' ? noLinkProvided : false,
           departmentIds: selectedDeptIds,
           batchYears: parsedBatches,
           rounds: [],
         }),
       });
+      if (config.uploadsEnabled && imageFiles.length > 0) {
+        for (const img of imageFiles) {
+          const formData = new FormData();
+          formData.append('file', img);
+          await apiRequest(`/api/officer/drives/${res.drive.id}/images`, {
+            method: 'POST',
+            body: formData,
+          });
+        }
+      }
+      setImageFiles([]);
       setSuccess('Draft drive created.');
       setShowCreate(false);
       navigate(`/officer/drives/${res.drive.id}`);
@@ -210,7 +234,7 @@ export function OfficerDrivesPage() {
                 </div>
                 <div>
                   <label htmlFor="drive-location" className="block text-sm font-semibold text-ink">
-                    Location
+                    Location (optional)
                   </label>
                   <input
                     id="drive-location"
@@ -222,7 +246,7 @@ export function OfficerDrivesPage() {
                 </div>
                 <div>
                   <label htmlFor="drive-package" className="block text-sm font-semibold text-ink">
-                    Package details
+                    Package details (optional)
                   </label>
                   <input
                     id="drive-package"
@@ -230,6 +254,19 @@ export function OfficerDrivesPage() {
                     placeholder="e.g. 7.5 LPA"
                     value={packageDetails}
                     onChange={(e) => setPackageDetails(e.target.value)}
+                    className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="drive-cgpa-note" className="block text-sm font-semibold text-ink">
+                    CGPA note (optional, information only)
+                  </label>
+                  <input
+                    id="drive-cgpa-note"
+                    type="text"
+                    placeholder="Does not block registration"
+                    value={cgpaNote}
+                    onChange={(e) => setCgpaNote(e.target.value)}
                     className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
                   />
                 </div>
@@ -313,7 +350,7 @@ export function OfficerDrivesPage() {
                     <option value="company_form">Company form</option>
                   </select>
                 </div>
-                {registrationType === 'company_form' && (
+                {registrationType === 'company_form' ? (
                   <div>
                     <label htmlFor="drive-reg-url" className="block text-sm font-semibold text-ink">
                       Company form link (https://)
@@ -328,12 +365,35 @@ export function OfficerDrivesPage() {
                       className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink"
                     />
                   </div>
+                ) : (
+                  <div className="space-y-2">
+                    <label htmlFor="drive-company-link" className="block text-sm font-semibold text-ink">
+                      Company link (https://)
+                    </label>
+                    <input
+                      id="drive-company-link"
+                      type="url"
+                      disabled={noLinkProvided}
+                      placeholder="https://company.example/careers"
+                      value={noLinkProvided ? '' : companyLink}
+                      onChange={(e) => setCompanyLink(e.target.value)}
+                      className="mt-1 block min-h-[42px] w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-1.5 text-sm text-ink disabled:bg-surface-alt disabled:opacity-60"
+                    />
+                    <label className="inline-flex items-center gap-2 text-sm text-ink">
+                      <input
+                        type="checkbox"
+                        checked={noLinkProvided}
+                        onChange={(e) => setNoLinkProvided(e.target.checked)}
+                      />
+                      <span>No link provided</span>
+                    </label>
+                  </div>
                 )}
               </div>
 
               <div>
                 <label htmlFor="drive-desc" className="block text-sm font-semibold text-ink">
-                  Description (optional)
+                  Company / job details (required to publish)
                 </label>
                 <textarea
                   id="drive-desc"
@@ -343,6 +403,16 @@ export function OfficerDrivesPage() {
                   className="mt-1 block w-full rounded-[2px] border border-ink/40 bg-paper px-3 py-2 text-sm text-ink"
                 />
               </div>
+
+              <ImagePickerPreview
+                id="create-drive-images"
+                label="Drive images"
+                files={imageFiles}
+                maxFiles={5}
+                uploadsEnabled={config.uploadsEnabled}
+                onChange={setImageFiles}
+                disabled={creating}
+              />
 
               <DepartmentStreamPicker
                 departments={departments}

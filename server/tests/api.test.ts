@@ -410,6 +410,8 @@ describe('Officer API, drives lifecycle, rounds, and Student CSV import', () => 
       .send({
         companyId,
         title: 'Backend Engineer',
+        description: 'Backend API development role.',
+        noLinkProvided: true,
         location: 'Bengaluru',
         packageDetails: '9 LPA',
         driveDate: '2027-02-15',
@@ -761,6 +763,8 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
         .send({
           companyId: compId,
           title: 'Shared Drive',
+          description: 'Shared campus drive.',
+          noLinkProvided: true,
           driveDate: '2027-02-20',
           deadline: laterDeadline,
           maxArrears: 0,
@@ -777,6 +781,8 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
         .send({
           companyId: compId,
           title: 'IT Only Drive',
+          description: 'IT department campus drive.',
+          noLinkProvided: true,
           driveDate: '2027-02-18',
           deadline: soonDeadline,
           maxArrears: 0,
@@ -1043,6 +1049,8 @@ describe('Coordinator isolation, Student rules, and private File Storage', () =>
         .send({
           companyId: compId,
           title: 'CSE Drive',
+          description: 'CSE campus drive.',
+          noLinkProvided: true,
           driveDate: '2027-03-01',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
           maxArrears: 0,
@@ -1300,6 +1308,8 @@ describe('Super Admin manages everything with safe soft-deletes and audit trail'
         .send({
           companyId: compId,
           title: 'Analyst Role',
+          description: 'Analyst campus drive.',
+          noLinkProvided: true,
           driveDate: '2027-03-10',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
           maxArrears: 0,

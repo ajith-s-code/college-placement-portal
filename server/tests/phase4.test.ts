@@ -165,6 +165,8 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
         .send({
           companyId: compId,
           title: 'Graduate Engineer',
+          description: 'Graduate engineer hiring drive.',
+          noLinkProvided: true,
           driveDate: '2027-02-20',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
           maxArrears: 0,
@@ -428,6 +430,8 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
         .send({
           companyId: compId,
           title: 'Platform Engineer',
+          description: 'Platform engineering hiring drive.',
+          noLinkProvided: true,
           driveDate: '2027-02-25',
           deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
           maxArrears: 0,
@@ -500,6 +504,8 @@ describe('results engine: preview, confirm, corrections, deletion, and final-rou
         .send({
           companyId: compId,
           title: 'Analyst',
+          description: 'Analyst hiring drive.',
+          noLinkProvided: true,
           driveDate: '2027-02-20',
           deadline: deadlineUtc,
           maxArrears: 1,

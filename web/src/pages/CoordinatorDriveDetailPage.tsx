@@ -83,10 +83,34 @@ function getDriveBoardStatus(drive: CoordinatorDriveSummary): BoardStatus {
   return 'open';
 }
 
+interface DriveImage {
+  id: string;
+  fileId: string;
+  url: string;
+  fileName: string;
+}
+
+interface CoordinatorDriveExtra {
+  description: string | null;
+  location: string | null;
+  packageDetails: string | null;
+  companyLink: string | null;
+  noLinkProvided: boolean;
+  cgpaNote: string | null;
+  rounds: Array<{ id: string; roundNo: number; name: string; isFinal: boolean }>;
+  images: DriveImage[];
+  nextSteps: {
+    instructions: string;
+    linkUrl: string | null;
+    images: DriveImage[];
+  } | null;
+}
+
 export function CoordinatorDriveDetailPage() {
   const { driveId = '' } = useParams();
   const [activeTab, setActiveTab] = useState<DetailTab>('not-registered');
   const [drive, setDrive] = useState<CoordinatorDriveSummary | null>(null);
+  const [details, setDetails] = useState<CoordinatorDriveExtra | null>(null);
   const [notRegPage, setNotRegPage] = useState(1);
   const [regPage, setRegPage] = useState(1);
   const [resPage, setResPage] = useState(1);
@@ -102,8 +126,11 @@ export function CoordinatorDriveDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const [drivesRes, notRegRes, regRes, resultsRes] = await Promise.all([
+      const [drivesRes, detailsRes, notRegRes, regRes, resultsRes] = await Promise.all([
         apiRequest<Paginated<CoordinatorDriveSummary>>('/api/coordinator/drives?page=1&limit=100'),
+        apiRequest<{ drive: CoordinatorDriveExtra }>(
+          `/api/coordinator/drives/${driveId}/details`,
+        ).catch(() => null),
         apiRequest<Paginated<NotRegisteredStudent>>(
           `/api/coordinator/drives/${driveId}/eligible-not-registered?page=${notRegPage}&limit=25`,
         ),
@@ -116,6 +143,7 @@ export function CoordinatorDriveDetailPage() {
       ]);
       const match = drivesRes.items.find((d) => d.id === driveId) ?? null;
       setDrive(match);
+      setDetails(detailsRes?.drive ?? null);
       setNotRegistered(notRegRes);
       setRegistered(regRes);
       setResults(resultsRes);
@@ -211,6 +239,99 @@ export function CoordinatorDriveDetailPage() {
 
             {activeTab === 'form-tracking' && driveId && (
               <CompanyFormCoordinatorPanel driveId={driveId} />
+            )}
+
+            {details && (
+              <section className="space-y-3 border border-ink bg-paper p-4">
+                <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <dt className="text-xs font-semibold text-slate-muted">Location</dt>
+                    <dd className="font-semibold text-ink">
+                      {details.location || 'Not announced yet'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-slate-muted">Package</dt>
+                    <dd className="font-semibold text-ink">
+                      {details.packageDetails || 'Not announced yet'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-slate-muted">
+                      CGPA note (info only)
+                    </dt>
+                    <dd className="font-semibold text-ink">
+                      {details.cgpaNote || 'Not announced yet'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-semibold text-slate-muted">Rounds</dt>
+                    <dd className="font-semibold text-ink">
+                      {details.rounds.length === 0
+                        ? 'Not announced yet'
+                        : details.rounds.map((r) => r.name).join(' → ')}
+                    </dd>
+                  </div>
+                </dl>
+
+                {details.images.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {details.images.map((img) => (
+                      <a
+                        key={img.id}
+                        href={img.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block border border-rule bg-surface-alt p-2"
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.fileName}
+                          className="h-32 w-full object-contain"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {details.nextSteps && (
+                  <div className="space-y-2 border-t border-rule pt-3">
+                    <h2 className="font-board text-lg font-bold text-ink">Next steps (read-only)</h2>
+                    <p className="whitespace-pre-line text-sm text-ink">
+                      {details.nextSteps.instructions}
+                    </p>
+                    {details.nextSteps.linkUrl && (
+                      <a
+                        href={details.nextSteps.linkUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-block text-sm font-semibold text-board underline underline-offset-2"
+                      >
+                        Open link (opens another website)
+                      </a>
+                    )}
+                    {details.nextSteps.images.length > 0 && (
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {details.nextSteps.images.map((img) => (
+                          <a
+                            key={img.id}
+                            href={img.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block border border-rule bg-surface-alt p-2"
+                          >
+                            <img
+                              src={img.url}
+                              alt={img.fileName}
+                              className="h-32 w-full object-contain"
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
             )}
 
             {activeTab === 'not-registered' && (

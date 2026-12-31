@@ -198,6 +198,7 @@ describe('Company registration form tracking and exports', () => {
         .send({
           companyId: compId,
           title: 'External Form Engineer',
+          description: 'External company-form engineering drive.',
           driveDate: '2027-03-05',
           deadline: futureDeadline,
           maxArrears: 0,

@@ -6,6 +6,14 @@ import { writeAuditLog } from '../auth/audit.js';
 import { generateOpaqueToken, sha256Hex } from '../auth/crypto.js';
 import { issueAuthToken } from '../auth/tokens.js';
 import type { DbPool } from '../db/types.js';
+import {
+  MAX_DRIVE_IMAGES,
+  MAX_NEXT_STEP_IMAGES,
+  enqueueNextStepsNotifications,
+  getDrivePublishWarnings,
+  loadDriveImages,
+  loadDriveNextSteps,
+} from '../drives/nextSteps.js';
 import { previewCompanyFormCsv } from '../forms/companyFormCsv.js';
 import { validateStudentCsv } from '../imports/studentCsv.js';
 import type { Mailer } from '../mail/mailer.js';
@@ -26,6 +34,7 @@ export interface OfficerRouterDeps {
   appBaseUrl: string;
   authTokenExpiryHours: number;
   maxAttachmentBytes: number;
+  maxDriveImageBytes: number;
   maxCsvBytes: number;
   maxCsvRows: number;
 }
@@ -71,6 +80,30 @@ const httpsFormUrlSchema = z
     message: 'Company form link must use https://.',
   });
 
+const httpsCompanyLinkSchema = z
+  .string()
+  .trim()
+  .url('Company link must be a valid URL.')
+  .refine((val) => val.toLowerCase().startsWith('https://'), {
+    message: 'Company link must use https://.',
+  });
+
+const upsertNextStepsSchema = z
+  .object({
+    instructions: z.string().trim().min(2, 'Enter Next steps instructions.').max(5000),
+    linkUrl: z
+      .string()
+      .trim()
+      .url('Next steps link must be a valid URL.')
+      .refine((val) => val.toLowerCase().startsWith('https://'), {
+        message: 'Next steps link must use https://.',
+      })
+      .nullable()
+      .optional(),
+    notifyStudents: z.boolean().default(true),
+  })
+  .strict();
+
 const createDriveSchema = z
   .object({
     companyId: z.string().regex(/^[1-9]\d*$/, 'Invalid company ID.'),
@@ -78,12 +111,15 @@ const createDriveSchema = z
     description: z.string().trim().max(5000).nullable().optional(),
     location: z.string().trim().max(200).nullable().optional(),
     packageDetails: z.string().trim().max(200).nullable().optional(),
+    cgpaNote: z.string().trim().max(300).nullable().optional(),
     driveEmail: z.string().trim().email().max(254).nullable().optional(),
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'driveDate must be YYYY-MM-DD.'),
     deadline: z.string().datetime({ offset: true }),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
     registrationType: z.enum(['in_portal', 'company_form']).default('in_portal'),
     registrationUrl: httpsFormUrlSchema.nullable().optional(),
+    companyLink: httpsCompanyLinkSchema.nullable().optional(),
+    noLinkProvided: z.boolean().default(false),
     departmentIds: z.array(z.number().int().positive()).max(100).default([]),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).default([]),
     rounds: z.array(roundInputSchema).max(20).default([]),
@@ -100,12 +136,15 @@ const updateDriveSchema = z
     description: z.string().trim().max(5000).nullable().optional(),
     location: z.string().trim().max(200).nullable().optional(),
     packageDetails: z.string().trim().max(200).nullable().optional(),
+    cgpaNote: z.string().trim().max(300).nullable().optional(),
     driveEmail: z.string().trim().email().max(254).nullable().optional(),
     driveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     deadline: z.string().datetime({ offset: true }).optional(),
     maxArrears: z.number().int().min(0).max(100).nullable().optional(),
     registrationType: z.enum(['in_portal', 'company_form']).optional(),
     registrationUrl: httpsFormUrlSchema.nullable().optional(),
+    companyLink: httpsCompanyLinkSchema.nullable().optional(),
+    noLinkProvided: z.boolean().optional(),
     departmentIds: z.array(z.number().int().positive()).max(100).optional(),
     batchYears: z.array(z.number().int().min(2000).max(2100)).max(20).optional(),
   })
@@ -175,6 +214,11 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
   const attachmentUpload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: deps.maxAttachmentBytes, files: 1 },
+  });
+
+  const driveImageUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: deps.maxDriveImageBytes, files: 1 },
   });
 
   const csvUpload = multer({
@@ -409,6 +453,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       description: string | null;
       location: string | null;
       package_details: string | null;
+      cgpa_note: string | null;
       drive_email: string | null;
       drive_date: string;
       deadline: string;
@@ -416,6 +461,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       status: string;
       registration_type: 'in_portal' | 'company_form';
       registration_url: string | null;
+      company_link: string | null;
+      no_link_provided: boolean;
     }>(
       `SELECT
          d.id::text AS id,
@@ -425,13 +472,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
          d.description,
          d.location,
          d.package_details,
+         d.cgpa_note,
          d.drive_email,
          d.drive_date::text AS drive_date,
          d.deadline::text AS deadline,
          d.max_arrears,
          d.status::text AS status,
          d.registration_type::text AS registration_type,
-         d.registration_url
+         d.registration_url,
+         d.company_link,
+         d.no_link_provided
        FROM drives d
        JOIN companies c ON c.id = d.company_id
        WHERE d.id = $1 AND d.deleted_at IS NULL`,
@@ -442,7 +492,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       throw new AppError(404, 'Drive not found.');
     }
 
-    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes, consentedRes] = await Promise.all([
+    const [deptsRes, batchesRes, roundsRes, attachmentsRes, matchRes, consentedRes, images, nextSteps] =
+      await Promise.all([
       deps.db.query<{ id: number; code: string; name: string; stream: 'aided' | 'unaided' }>(
         `SELECT dep.id, dep.code, dep.name, dep.stream::text AS stream
          FROM drive_departments dd
@@ -497,7 +548,20 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
            )`,
         [driveId],
       ),
+      loadDriveImages(deps.db, driveId),
+      loadDriveNextSteps(deps.db, driveId),
     ]);
+
+    const publishWarnings = getDrivePublishWarnings({
+      status: d.status,
+      description: d.description,
+      driveDate: d.drive_date,
+      deadline: d.deadline,
+      registrationType: d.registration_type,
+      registrationUrl: d.registration_url,
+      companyLink: d.company_link,
+      noLinkProvided: d.no_link_provided,
+    });
 
     res.status(200).json({
       drive: {
@@ -508,6 +572,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         description: d.description,
         location: d.location,
         packageDetails: d.package_details,
+        cgpaNote: d.cgpa_note,
         driveEmail: d.drive_email,
         driveDate: d.drive_date,
         deadline: d.deadline,
@@ -515,6 +580,9 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
         status: d.status,
         registrationType: d.registration_type,
         registrationUrl: d.registration_url,
+        companyLink: d.company_link,
+        noLinkProvided: d.no_link_provided,
+        publishWarnings,
         matchingStudentCount: Number(matchRes.rows[0]!.count),
         consentedExportCount: Number(consentedRes.rows[0]!.total),
         consentedMissingResumeCount: Number(consentedRes.rows[0]!.missing_resume),
@@ -532,6 +600,8 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           fileId: a.file_id,
           downloadUrl: a.file_id ? `/api/files/${a.file_id}` : a.file_url,
         })),
+        images,
+        nextSteps,
       },
     });
   });
@@ -558,10 +628,11 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
 
         const driveRes = await client.query<{ id: string }>(
           `INSERT INTO drives (
-             company_id, title, description, location, package_details, drive_email,
-             drive_date, deadline, max_arrears, registration_type, registration_url, status, created_by
+             company_id, title, description, location, package_details, cgpa_note, drive_email,
+             drive_date, deadline, max_arrears, registration_type, registration_url,
+             company_link, no_link_provided, status, created_by
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::registration_type, $11, 'draft', $12)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::registration_type, $12, $13, $14, 'draft', $15)
            RETURNING id::text AS id`,
           [
             input.companyId,
@@ -569,12 +640,15 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
             input.description ?? null,
             input.location ?? null,
             input.packageDetails ?? null,
+            input.cgpaNote ?? null,
             input.driveEmail ?? null,
             input.driveDate,
             input.deadline,
             input.maxArrears ?? null,
             input.registrationType,
             input.registrationType === 'company_form' ? input.registrationUrl ?? null : null,
+            input.registrationType === 'in_portal' ? (input.noLinkProvided ? null : input.companyLink ?? null) : null,
+            input.registrationType === 'in_portal' ? input.noLinkProvided : false,
             req.auth!.user.id,
           ],
         );
@@ -631,6 +705,7 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           description: string | null;
           location: string | null;
           package_details: string | null;
+          cgpa_note: string | null;
           drive_email: string | null;
           drive_date: string;
           deadline: string;
@@ -638,13 +713,16 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           status: string;
           registration_type: 'in_portal' | 'company_form';
           registration_url: string | null;
+          company_link: string | null;
+          no_link_provided: boolean;
         }>(
-          `SELECT title, description, location, package_details, drive_email,
+          `SELECT title, description, location, package_details, cgpa_note, drive_email,
                   drive_date::text AS drive_date, deadline::text AS deadline,
                   max_arrears, status::text AS status,
-                  registration_type::text AS registration_type, registration_url
+                  registration_type::text AS registration_type, registration_url,
+                  company_link, no_link_provided
            FROM drives
-           WHERE id = $1`,
+           WHERE id = $1 AND deleted_at IS NULL`,
           [driveId],
         );
         const existing = existingRes.rows[0];
@@ -663,24 +741,46 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           throw new AppError(400, 'Company form drives require an https:// registration link.');
         }
 
+        const nextNoLink =
+          nextRegType === 'company_form'
+            ? false
+            : input.noLinkProvided !== undefined
+              ? input.noLinkProvided
+              : existing.no_link_provided;
+        const nextCompanyLink =
+          nextRegType === 'company_form' || nextNoLink
+            ? null
+            : input.companyLink !== undefined
+              ? input.companyLink
+              : existing.company_link;
+
+        const nextDescription =
+          input.description !== undefined ? input.description : existing.description;
+        const nextDriveDate = input.driveDate ?? existing.drive_date;
+        const nextDeadline = input.deadline ?? existing.deadline;
+
         await client.query(
           `UPDATE drives
            SET title = $2, description = $3, location = $4, package_details = $5,
-               drive_email = $6, drive_date = $7, deadline = $8, max_arrears = $9,
-               registration_type = $10::registration_type, registration_url = $11
+               cgpa_note = $6, drive_email = $7, drive_date = $8, deadline = $9, max_arrears = $10,
+               registration_type = $11::registration_type, registration_url = $12,
+               company_link = $13, no_link_provided = $14
            WHERE id = $1`,
           [
             driveId,
             input.title ?? existing.title,
-            input.description !== undefined ? input.description : existing.description,
+            nextDescription,
             input.location !== undefined ? input.location : existing.location,
             input.packageDetails !== undefined ? input.packageDetails : existing.package_details,
+            input.cgpaNote !== undefined ? input.cgpaNote : existing.cgpa_note,
             input.driveEmail !== undefined ? input.driveEmail : existing.drive_email,
-            input.driveDate ?? existing.drive_date,
-            input.deadline ?? existing.deadline,
+            nextDriveDate,
+            nextDeadline,
             input.maxArrears !== undefined ? input.maxArrears : existing.max_arrears,
             nextRegType,
             nextRegUrl,
+            nextCompanyLink,
+            nextNoLink,
           ],
         );
 
@@ -714,12 +814,26 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
           }
         }
 
+        const warnings =
+          existing.status === 'published'
+            ? getDrivePublishWarnings({
+                status: existing.status,
+                description: nextDescription,
+                driveDate: nextDriveDate,
+                deadline: nextDeadline,
+                registrationType: nextRegType,
+                registrationUrl: nextRegUrl,
+                companyLink: nextCompanyLink,
+                noLinkProvided: nextNoLink,
+              })
+            : [];
+
         await writeAuditLog(client, {
           actorId: req.auth!.user.id,
           action: 'drive.updated',
           details: { driveId, notifiedStudents },
         });
-        return { id: driveId, notifiedStudents };
+        return { id: driveId, notifiedStudents, warnings };
       });
 
       res.status(200).json({ drive: updated });
@@ -751,17 +865,47 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
       }
 
       if (input.status === 'published') {
-        const metaRes = await client.query<{ depts: string; batches: string }>(
+        const metaRes = await client.query<{
+          description: string | null;
+          drive_date: string | null;
+          deadline: string | null;
+          registration_type: 'in_portal' | 'company_form';
+          registration_url: string | null;
+          company_link: string | null;
+          no_link_provided: boolean;
+          depts: string;
+          batches: string;
+        }>(
           `SELECT
-             (SELECT count(*)::text FROM drive_departments WHERE drive_id = $1) AS depts,
-             (SELECT count(*)::text FROM drive_batches WHERE drive_id = $1) AS batches`,
+             d.description,
+             d.drive_date::text AS drive_date,
+             d.deadline::text AS deadline,
+             d.registration_type::text AS registration_type,
+             d.registration_url,
+             d.company_link,
+             d.no_link_provided,
+             (SELECT count(*)::text FROM drive_departments WHERE drive_id = d.id) AS depts,
+             (SELECT count(*)::text FROM drive_batches WHERE drive_id = d.id) AS batches
+           FROM drives d
+           WHERE d.id = $1 AND d.deleted_at IS NULL`,
           [driveId],
         );
-        if (Number(metaRes.rows[0]!.depts) === 0 || Number(metaRes.rows[0]!.batches) === 0) {
-          throw new AppError(
-            400,
-            'Assign at least one department and one batch year before publishing a drive.',
-          );
+        const meta = metaRes.rows[0]!;
+        const errors = getDrivePublishWarnings({
+          status: input.status,
+          description: meta.description,
+          driveDate: meta.drive_date,
+          deadline: meta.deadline,
+          registrationType: meta.registration_type,
+          registrationUrl: meta.registration_url,
+          companyLink: meta.company_link,
+          noLinkProvided: meta.no_link_provided,
+        });
+        if (Number(meta.depts) === 0 || Number(meta.batches) === 0) {
+          errors.push('Assign at least one course and one batch year before publishing.');
+        }
+        if (errors.length > 0) {
+          throw new AppError(400, errors.join(' '));
         }
       }
 
@@ -1022,6 +1166,335 @@ export function createOfficerRouter(deps: OfficerRouterDeps): Router {
     }
 
     res.status(200).json({ message: 'Attachment deleted.' });
+  });
+
+  // --- Optional Drive Images (up to 5 PNG/JPEG/WebP, max 4 MB each) ---
+  router.post(
+    '/drives/:id/images',
+    driveImageUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+
+      const driveCheck = await deps.db.query<{ count: string }>(
+        `SELECT (
+           SELECT count(*)::text FROM drive_images WHERE drive_id = $1 AND deleted_at IS NULL
+         ) AS count
+         FROM drives
+         WHERE id = $1 AND deleted_at IS NULL`,
+        [driveId],
+      );
+      if (!driveCheck.rows[0]) {
+        throw new AppError(404, 'Drive not found.');
+      }
+      if (Number(driveCheck.rows[0].count) >= MAX_DRIVE_IMAGES) {
+        throw new AppError(400, `A drive can have at most ${MAX_DRIVE_IMAGES} images.`);
+      }
+
+      const validated = validateUploadedFile({
+        file: req.file,
+        allowedTypes: ['png', 'jpeg', 'webp'],
+        maxBytes: deps.maxDriveImageBytes,
+        label: 'drive image',
+      });
+
+      await deps.storage.put(validated.storageKey, req.file!.buffer);
+      try {
+        const image = await deps.db.withTransaction(async (client) => {
+          const countRes = await client.query<{ count: string }>(
+            'SELECT count(*)::text AS count FROM drive_images WHERE drive_id = $1 AND deleted_at IS NULL',
+            [driveId],
+          );
+          if (Number(countRes.rows[0]!.count) >= MAX_DRIVE_IMAGES) {
+            throw new AppError(400, `A drive can have at most ${MAX_DRIVE_IMAGES} images.`);
+          }
+
+          const fileRes = await client.query<{ id: string }>(
+            `INSERT INTO stored_files (
+               storage_key, original_name, mime_type, size_bytes, sha256,
+               purpose, owner_id, drive_id
+             )
+             VALUES ($1, $2, $3, $4, $5, 'drive_image', $6, $7)
+             RETURNING id::text AS id`,
+            [
+              validated.storageKey,
+              validated.originalName,
+              validated.mimeType,
+              validated.sizeBytes,
+              validated.sha256,
+              req.auth!.user.id,
+              driveId,
+            ],
+          );
+          const fileId = fileRes.rows[0]!.id;
+
+          const imgRes = await client.query<{ id: string }>(
+            `INSERT INTO drive_images (drive_id, file_id, sort_order)
+             VALUES ($1, $2, $3)
+             RETURNING id::text AS id`,
+            [driveId, fileId, Number(countRes.rows[0]!.count)],
+          );
+
+          await writeAuditLog(client, {
+            actorId: req.auth!.user.id,
+            action: 'drive.image_uploaded',
+            details: { driveId, imageId: imgRes.rows[0]!.id, fileId },
+          });
+
+          return {
+            id: imgRes.rows[0]!.id,
+            fileId,
+            url: `/api/files/${fileId}?inline=1`,
+            fileName: validated.originalName,
+          };
+        });
+
+        res.status(201).json({ image });
+      } catch (err) {
+        await deps.storage.delete(validated.storageKey);
+        throw err;
+      }
+    },
+  );
+
+  router.delete('/drives/:id/images/:imageId', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const imageId = parseBigIntIdString(req.params.imageId, 'image ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const imgRes = await client.query<{ id: string; file_id: string }>(
+        `SELECT id::text AS id, file_id::text AS file_id
+         FROM drive_images
+         WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [imageId, driveId],
+      );
+      if (!imgRes.rows[0]) {
+        throw new AppError(404, 'Image not found.');
+      }
+
+      await client.query('UPDATE drive_images SET deleted_at = now() WHERE id = $1', [imageId]);
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'drive.image_deleted',
+        details: { driveId, imageId, fileId: imgRes.rows[0].file_id },
+      });
+    });
+
+    res.status(200).json({ message: 'Image removed.' });
+  });
+
+  // --- Next steps (visible only to active registered / submitted / confirmed students & staff) ---
+  router.put('/drives/:id/next-steps', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const input = upsertNextStepsSchema.parse(req.body);
+
+    const result = await deps.db.withTransaction(async (client) => {
+      const driveRes = await client.query<{ title: string; company_name: string }>(
+        `SELECT d.title, c.name AS company_name
+         FROM drives d
+         JOIN companies c ON c.id = d.company_id
+         WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [driveId],
+      );
+      const drive = driveRes.rows[0];
+      if (!drive) {
+        throw new AppError(404, 'Drive not found.');
+      }
+
+      const existingRes = await client.query<{ revision: number }>(
+        'SELECT revision FROM drive_next_steps WHERE drive_id = $1 FOR UPDATE',
+        [driveId],
+      );
+      const isUpdate = Boolean(existingRes.rows[0]);
+      const nextRevision = isUpdate ? existingRes.rows[0]!.revision + 1 : 1;
+
+      await client.query(
+        `INSERT INTO drive_next_steps (drive_id, instructions, link_url, revision, updated_by)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (drive_id)
+         DO UPDATE SET
+           instructions = EXCLUDED.instructions,
+           link_url = EXCLUDED.link_url,
+           revision = EXCLUDED.revision,
+           updated_at = now(),
+           updated_by = EXCLUDED.updated_by`,
+        [driveId, input.instructions, input.linkUrl ?? null, nextRevision, req.auth!.user.id],
+      );
+
+      let notifiedStudents = 0;
+      if (input.notifyStudents) {
+        notifiedStudents = await enqueueNextStepsNotifications(client, {
+          driveId,
+          revision: nextRevision,
+          companyName: drive.company_name,
+          driveTitle: drive.title,
+          isUpdate,
+        });
+      }
+
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: isUpdate ? 'drive.next_steps_updated' : 'drive.next_steps_posted',
+        details: {
+          driveId,
+          revision: nextRevision,
+          notifyStudents: input.notifyStudents,
+          notifiedStudents,
+        },
+      });
+
+      const nextSteps = await loadDriveNextSteps(client, driveId);
+      return { nextSteps, notifiedStudents };
+    });
+
+    res.status(200).json(result);
+  });
+
+  router.delete('/drives/:id/next-steps', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const delRes = await client.query(
+        'DELETE FROM drive_next_steps WHERE drive_id = $1 RETURNING drive_id',
+        [driveId],
+      );
+      if (!delRes.rows[0]) {
+        throw new AppError(404, 'Next steps not found.');
+      }
+      await client.query(
+        'UPDATE drive_next_step_images SET deleted_at = now() WHERE drive_id = $1 AND deleted_at IS NULL',
+        [driveId],
+      );
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'drive.next_steps_deleted',
+        details: { driveId },
+      });
+    });
+
+    res.status(200).json({ message: 'Next steps removed.' });
+  });
+
+  router.post(
+    '/drives/:id/next-steps/images',
+    driveImageUpload.single('file'),
+    async (req, res) => {
+      const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+
+      const driveCheck = await deps.db.query<{ count: string }>(
+        `SELECT (
+           SELECT count(*)::text FROM drive_next_step_images WHERE drive_id = $1 AND deleted_at IS NULL
+         ) AS count
+         FROM drives
+         WHERE id = $1 AND deleted_at IS NULL`,
+        [driveId],
+      );
+      if (!driveCheck.rows[0]) {
+        throw new AppError(404, 'Drive not found.');
+      }
+      if (Number(driveCheck.rows[0].count) >= MAX_NEXT_STEP_IMAGES) {
+        throw new AppError(
+          400,
+          `Next steps can have at most ${MAX_NEXT_STEP_IMAGES} images.`,
+        );
+      }
+
+      const validated = validateUploadedFile({
+        file: req.file,
+        allowedTypes: ['png', 'jpeg', 'webp'],
+        maxBytes: deps.maxDriveImageBytes,
+        label: 'Next steps image',
+      });
+
+      await deps.storage.put(validated.storageKey, req.file!.buffer);
+      try {
+        const image = await deps.db.withTransaction(async (client) => {
+          const countRes = await client.query<{ count: string }>(
+            'SELECT count(*)::text AS count FROM drive_next_step_images WHERE drive_id = $1 AND deleted_at IS NULL',
+            [driveId],
+          );
+          if (Number(countRes.rows[0]!.count) >= MAX_NEXT_STEP_IMAGES) {
+            throw new AppError(
+              400,
+              `Next steps can have at most ${MAX_NEXT_STEP_IMAGES} images.`,
+            );
+          }
+
+          const fileRes = await client.query<{ id: string }>(
+            `INSERT INTO stored_files (
+               storage_key, original_name, mime_type, size_bytes, sha256,
+               purpose, owner_id, drive_id
+             )
+             VALUES ($1, $2, $3, $4, $5, 'next_step_image', $6, $7)
+             RETURNING id::text AS id`,
+            [
+              validated.storageKey,
+              validated.originalName,
+              validated.mimeType,
+              validated.sizeBytes,
+              validated.sha256,
+              req.auth!.user.id,
+              driveId,
+            ],
+          );
+          const fileId = fileRes.rows[0]!.id;
+
+          const imgRes = await client.query<{ id: string }>(
+            `INSERT INTO drive_next_step_images (drive_id, file_id, sort_order)
+             VALUES ($1, $2, $3)
+             RETURNING id::text AS id`,
+            [driveId, fileId, Number(countRes.rows[0]!.count)],
+          );
+
+          await writeAuditLog(client, {
+            actorId: req.auth!.user.id,
+            action: 'drive.next_steps_image_uploaded',
+            details: { driveId, imageId: imgRes.rows[0]!.id, fileId },
+          });
+
+          return {
+            id: imgRes.rows[0]!.id,
+            fileId,
+            url: `/api/files/${fileId}?inline=1`,
+            fileName: validated.originalName,
+          };
+        });
+
+        res.status(201).json({ image });
+      } catch (err) {
+        await deps.storage.delete(validated.storageKey);
+        throw err;
+      }
+    },
+  );
+
+  router.delete('/drives/:id/next-steps/images/:imageId', async (req, res) => {
+    const driveId = parseBigIntIdString(req.params.id, 'drive ID');
+    const imageId = parseBigIntIdString(req.params.imageId, 'image ID');
+
+    await deps.db.withTransaction(async (client) => {
+      const imgRes = await client.query<{ id: string; file_id: string }>(
+        `SELECT id::text AS id, file_id::text AS file_id
+         FROM drive_next_step_images
+         WHERE id = $1 AND drive_id = $2 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [imageId, driveId],
+      );
+      if (!imgRes.rows[0]) {
+        throw new AppError(404, 'Image not found.');
+      }
+
+      await client.query('UPDATE drive_next_step_images SET deleted_at = now() WHERE id = $1', [
+        imageId,
+      ]);
+      await writeAuditLog(client, {
+        actorId: req.auth!.user.id,
+        action: 'drive.next_steps_image_deleted',
+        details: { driveId, imageId, fileId: imgRes.rows[0].file_id },
+      });
+    });
+
+    res.status(200).json({ message: 'Image removed.' });
   });
 
   // --- Round Results: CSV preview/confirm, single correction, and deletion ---

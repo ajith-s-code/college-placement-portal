@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import { AppError } from '../middleware/errorHandler.js';
 
-export type AllowedFileType = 'pdf' | 'png' | 'jpeg' | 'docx' | 'xlsx';
+export type AllowedFileType = 'pdf' | 'png' | 'jpeg' | 'webp' | 'docx' | 'xlsx';
 
 export interface ValidatedUpload {
   storageKey: string;
@@ -17,6 +17,7 @@ const MIME_BY_TYPE: Record<AllowedFileType, string> = {
   pdf: 'application/pdf',
   png: 'image/png',
   jpeg: 'image/jpeg',
+  webp: 'image/webp',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
@@ -25,6 +26,7 @@ const EXT_BY_TYPE: Record<AllowedFileType, string[]> = {
   pdf: ['.pdf'],
   png: ['.png'],
   jpeg: ['.jpg', '.jpeg'],
+  webp: ['.webp'],
   docx: ['.docx'],
   xlsx: ['.xlsx'],
 };
@@ -74,6 +76,21 @@ export function detectFileTypeFromMagicBytes(buffer: Buffer): AllowedFileType | 
   // JPEG: FF D8 FF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'jpeg';
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    buffer.length >= 12 &&
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return 'webp';
   }
 
   // OOXML (ZIP container): PK\x03\x04 — inspect archive entries to distinguish DOCX vs XLSX.
