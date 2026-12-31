@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
 import { AdminCompaniesPage, AdminDriveDetailPage, AdminDrivesPage } from '../pages/AdminPlacementPages';
+import { AdminStudentsPage } from '../pages/AdminStudentsPage';
 
 function jsonRes(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -165,5 +166,71 @@ describe('Super Admin reuses shared Placement Officer screens with delete confir
     expect(
       screen.getByText(/registered students will be notified/i),
     ).toBeInTheDocument();
+  });
+
+  it('AdminStudentsPage renders shared CSV import panel with sample CSV download and demo-mode confirm block', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/config')) {
+        return jsonRes({ demoMode: true, uploadsEnabled: false, emailEnabled: false });
+      }
+      if (url.includes('/api/auth/me')) {
+        return jsonRes({
+          user: { id: '1', name: 'SA', email: 'sa@fake.edu', role: 'super_admin', departmentId: null, mustChangePassword: false },
+          csrfToken: 'csrf',
+        });
+      }
+      if (url.includes('/api/super-admin/departments')) return jsonRes({ items: [] });
+      if (url.includes('/api/super-admin/students')) {
+        return jsonRes({ items: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 1 } });
+      }
+      if (url.includes('/api/officer/students/import/preview')) {
+        return jsonRes({
+          totalRows: 1,
+          validCount: 1,
+          errorCount: 0,
+          canConfirm: true,
+          validRows: [
+            {
+              rowNumber: 2,
+              name: 'Demo Student',
+              email: 'demo@student-fake.edu',
+              registerNo: '2026UCS901',
+              courseName: 'B.Sc. Computer Science',
+              stream: 'unaided',
+              batchYear: 2026,
+              cgpa: null,
+              arrears: 0,
+            },
+          ],
+          errors: [],
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/students']}>
+        <AuthProvider>
+          <AdminStudentsPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Import students by CSV')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /download sample csv/i })).toHaveAttribute(
+      'href',
+      '/sample_students.csv',
+    );
+
+    const file = new File(['name,email\n'], 'students.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByLabelText('Student CSV file'), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole('button', { name: /preview csv/i }));
+
+    expect(await screen.findByText('2026UCS901')).toBeInTheDocument();
+    expect(
+      screen.getByText(/confirming student imports is disabled in this demo/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /confirm import/i })).not.toBeInTheDocument();
   });
 });

@@ -7,6 +7,7 @@ import {
   LoadingBoard,
   SuccessBanner,
 } from '../components/FeedbackStates';
+import { StudentCsvImportPanel } from '../components/StudentCsvImportPanel';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatCourseInGroup, formatCourseStandalone } from '../lib/courses';
 import { formatCgpa } from '../lib/format';
@@ -216,6 +217,18 @@ export function AdminStudentsPage() {
 
         {success && <SuccessBanner message={success} onDismiss={() => setSuccess(null)} />}
         {error && <ErrorBanner message={error} onRetry={() => void loadStudents(true)} />}
+
+        <StudentCsvImportPanel
+          onClearFeedback={() => {
+            setError(null);
+            setSuccess(null);
+          }}
+          onError={(msg) => setError(msg)}
+          onImported={async (count) => {
+            await loadStudents(false);
+            setSuccess(`Imported ${count} student accounts.`);
+          }}
+        />
 
         <form
           onSubmit={(e) => void handleCreate(e)}

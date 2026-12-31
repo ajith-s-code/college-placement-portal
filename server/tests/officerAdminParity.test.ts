@@ -260,4 +260,179 @@ describe('Placement Officer and Super Admin parity with safeguards', () => {
     expect((await officer.agent.get('/api/super-admin/students')).status).toBe(403);
     expect((await officer.agent.get('/api/super-admin/audit-logs')).status).toBe(403);
   });
+
+  it('lets both Placement Officer and Super Admin preview and confirm student CSV import with actor audit log, while refusing coordinators and students', async () => {
+    const db = await createMigratedTestDb();
+    openDbs.push(db);
+    const mailer = createMailer({ mode: 'memory', from: 'Test <noreply@example.edu>' });
+    const baseEnv: CreateAppOptions['env'] = {
+      APP_BASE_URL: 'http://localhost:5173',
+      TRUST_PROXY: false,
+      SESSION_COOKIE_NAME: 'placement_session',
+      SESSION_COOKIE_SECURE: false,
+      SESSION_TTL_HOURS: 24,
+      CSRF_COOKIE_NAME: 'placement_csrf',
+      MAX_FAILED_LOGINS: 5,
+      LOCKOUT_MINUTES: 15,
+      AUTH_TOKEN_EXPIRY_HOURS: 24,
+      PASSWORD_RESET_EXPIRY_MINUTES: 60,
+      TURNSTILE_ENABLED: true,
+      TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA',
+      EMAIL_MODE: 'memory',
+      EMAIL_FROM: 'Test <noreply@example.edu>',
+      SMTP_PORT: 587,
+      SMTP_SECURE: false,
+      UPLOAD_DIR: './tmp-csv-parity',
+      MAX_RESUME_BYTES: 1024 * 1024,
+      MAX_FORM_PROOF_BYTES: 1024 * 1024,
+      MAX_ATTACHMENT_BYTES: 1024 * 1024,
+      MAX_DRIVE_IMAGE_BYTES: 4 * 1024 * 1024,
+      MAX_PREP_FILE_BYTES: 1024 * 1024,
+      MAX_CSV_BYTES: 1024 * 1024,
+      MAX_CSV_ROWS: 100,
+      DEMO_MODE: false,
+      UPLOADS_ENABLED: false,
+    };
+    const app = createApp({
+      db,
+      env: baseEnv,
+      mailer,
+      verifyTurnstile: async () => ({ success: true }),
+      rateLimits: { loginMax: 200, resetMax: 200, tokenMax: 200, apiMax: 2000 },
+    });
+    const csId = (
+      await db.query<{ id: number }>(
+        "INSERT INTO departments (code, name, stream) VALUES ('U-CS', 'B.Sc. Computer Science (Unaided)', 'unaided') RETURNING id",
+      )
+    ).rows[0]!.id;
+    const password = 'ValidFakePassword!2026';
+    const pwHash = await hashPassword(password);
+    const mk = async (email: string, role: 'super_admin' | 'admin' | 'coordinator' | 'student', deptId: number | null) =>
+      (
+        await db.query<{ id: string }>(
+          `INSERT INTO users (name, email, password_hash, role, department_id, must_change_password, is_active, activated_at)
+           VALUES ($1, $1, $2, $3::user_role, $4, FALSE, TRUE, now())
+           RETURNING id::text AS id`,
+          [email, pwHash, role, deptId],
+        )
+      ).rows[0]!.id;
+
+    const saId = await mk('sa.csv@fake.edu', 'super_admin', null);
+    const officerId = await mk('off.csv@fake.edu', 'admin', null);
+    await mk('coord.csv@fake.edu', 'coordinator', csId);
+    const stuId = await mk('stu.csv@fake.edu', 'student', csId);
+    await db.query(
+      "INSERT INTO student_profiles (user_id, register_no, batch_year, cgpa, arrears) VALUES ($1, '2026UCS010', 2026, NULL, 0)",
+      [stuId],
+    );
+
+    const loginOn = async (targetApp: typeof app, email: string) => {
+      const agent = request.agent(targetApp);
+      const res = await agent.post('/api/auth/login').send({ email, password, turnstileToken: 'ok' });
+      expect(res.status).toBe(200);
+      return { agent, csrf: res.body.csrfToken as string };
+    };
+
+    const sa = await loginOn(app, 'sa.csv@fake.edu');
+    const officer = await loginOn(app, 'off.csv@fake.edu');
+    const coord = await loginOn(app, 'coord.csv@fake.edu');
+    const stu = await loginOn(app, 'stu.csv@fake.edu');
+
+    const header = 'name,email,register_no,course_name,stream,batch_year,cgpa,arrears\n';
+    const officerCsv = Buffer.from(
+      `${header}Off Import,off.imp@student-fake.edu,2026UCS201,B.Sc. Computer Science,unaided,2026,8.1,0\n`,
+      'utf8',
+    );
+    const saCsv = Buffer.from(
+      `${header}SA Import,sa.imp@student-fake.edu,2026UCS202,B.Sc. Computer Science,unaided,2026,,0\n`,
+      'utf8',
+    );
+
+    // Coordinators & students refused on both preview and confirm
+    for (const denied of [coord, stu]) {
+      expect(
+        (
+          await denied.agent
+            .post('/api/officer/students/import/preview')
+            .set('x-csrf-token', denied.csrf)
+            .attach('file', saCsv, { filename: 's.csv', contentType: 'text/csv' })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await denied.agent
+            .post('/api/officer/students/import/confirm')
+            .set('x-csrf-token', denied.csrf)
+            .attach('file', saCsv, { filename: 's.csv', contentType: 'text/csv' })
+        ).status,
+      ).toBe(403);
+    }
+
+    // Officer preview & confirm -> audit_log attributed to officerId
+    expect(
+      (
+        await officer.agent
+          .post('/api/officer/students/import/preview')
+          .set('x-csrf-token', officer.csrf)
+          .attach('file', officerCsv, { filename: 'o.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(200);
+    const offConfirm = await officer.agent
+      .post('/api/officer/students/import/confirm')
+      .set('x-csrf-token', officer.csrf)
+      .attach('file', officerCsv, { filename: 'o.csv', contentType: 'text/csv' });
+    expect(offConfirm.status).toBe(201);
+    expect(offConfirm.body.importedCount).toBe(1);
+
+    // Super Admin preview & confirm -> audit_log attributed to saId
+    expect(
+      (
+        await sa.agent
+          .post('/api/officer/students/import/preview')
+          .set('x-csrf-token', sa.csrf)
+          .attach('file', saCsv, { filename: 'sa.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(200);
+    const saConfirm = await sa.agent
+      .post('/api/officer/students/import/confirm')
+      .set('x-csrf-token', sa.csrf)
+      .attach('file', saCsv, { filename: 'sa.csv', contentType: 'text/csv' });
+    expect(saConfirm.status).toBe(201);
+    expect(saConfirm.body.importedCount).toBe(1);
+
+    const logs = await db.query<{ actor_id: string }>(
+      "SELECT actor_id::text AS actor_id FROM audit_log WHERE action = 'students.csv_imported' ORDER BY id ASC",
+    );
+    expect(logs.rows.map((r) => r.actor_id)).toEqual([officerId, saId]);
+
+    // Demo mode blocks confirm for Super Admin as well while keeping preview working
+    const demoApp = createApp({
+      db,
+      env: { ...baseEnv, DEMO_MODE: true },
+      mailer,
+      verifyTurnstile: async () => ({ success: true }),
+      rateLimits: { loginMax: 200, resetMax: 200, tokenMax: 200, apiMax: 2000 },
+    });
+    const saDemo = await loginOn(demoApp, 'sa.csv@fake.edu');
+    const demoCsv = Buffer.from(
+      `${header}Demo Import,demo.imp@student-fake.edu,2026UCS203,B.Sc. Computer Science,unaided,2026,7.5,0\n`,
+      'utf8',
+    );
+    expect(
+      (
+        await saDemo.agent
+          .post('/api/officer/students/import/preview')
+          .set('x-csrf-token', saDemo.csrf)
+          .attach('file', demoCsv, { filename: 'd.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await saDemo.agent
+          .post('/api/officer/students/import/confirm')
+          .set('x-csrf-token', saDemo.csrf)
+          .attach('file', demoCsv, { filename: 'd.csv', contentType: 'text/csv' })
+      ).status,
+    ).toBe(403);
+  });
 });
